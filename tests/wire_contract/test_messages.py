@@ -218,12 +218,12 @@ def test_sequence_steps_and_step_index_are_declared_and_signed() -> None:
 
 
 def test_events_batch_entry_lists_every_source_and_kind_the_agent_declares() -> None:
-    """``sources`` is the registry verbatim: nine sources, twelve kinds today, the
+    """``sources`` is the registry verbatim: ten sources, thirteen kinds today, the
     envelope fields never among a kind's fields. No other entry carries it."""
     messages = wire_contract_messages()
     sources = messages["events.batch"]["sources"]
     assert sources == declared_events()
-    assert sum(len(kinds) for kinds in sources.values()) == 12
+    assert sum(len(kinds) for kinds in sources.values()) == 13
     assert set(sources) == {
         "auth",
         "cert",
@@ -234,6 +234,7 @@ def test_events_batch_entry_lists_every_source_and_kind_the_agent_declares() -> 
         "jobs",
         "signoff",
         "ws",
+        "zfs",
     }
     for kinds in sources.values():
         for fields_ in kinds.values():  # skylos: ignore[SKY-P403] a walk over the declared catalogue, bounded by its size

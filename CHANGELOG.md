@@ -24,6 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   carrying the Integration's id and the exception's class name. The exception's
   text stays in the host's journal. This adds an event source, so the contract
   digest moves with the entry above.
+- **The agent reports ZFS pool health.** A new built-in Integration, `zfs`,
+  enabled by a `[zfs]` table, runs `zpool status` every 300 s and emits one
+  `zfs` / `pool_reading` event per pool: state, data errors, summed read, write
+  and checksum counts, scan function and state, and up to 16 bad devices. The
+  state blob carries every pool with its data, log and spare devices. The new
+  `zfs_refresh` command reads on demand and restarts the 300 s clock. It never
+  changes a pool and needs OpenZFS 2.3 or newer (ADR CORE-013). This adds an
+  Integration, an event source and a command, so both the integrations digest
+  and the contract digest move: update the control plane first, then the agents.
 
 ### Changed
 

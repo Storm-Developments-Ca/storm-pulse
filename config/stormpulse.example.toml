@@ -123,6 +123,17 @@ db_path = "/home/deploy/.local/share/stormpulse/stormpulse.db"
 # drop_in_path = "/etc/caddy/conf.d/buckets-custom-domains.caddy"
 
 # ---------------------------------------------------------------------------
+# ZFS (optional) - reports each pool's health every 300 s and on zfs_refresh.
+# Runs only `zpool status` and `zpool version`; never changes a pool. Needs
+# OpenZFS 2.3 or newer, and the agent's user must be able to run
+# `zpool status`; otherwise zfs soft-disables with a named reason. ADR CORE-013.
+# ---------------------------------------------------------------------------
+#
+# [zfs]
+# enabled = true
+# zpool_binary = "/usr/sbin/zpool"
+
+# ---------------------------------------------------------------------------
 # Deploy investigation (optional) - what `stormpulse investigate deploy` may
 # look for on THIS node. ADR CORE-009.
 #

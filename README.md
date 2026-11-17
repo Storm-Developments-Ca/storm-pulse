@@ -202,6 +202,8 @@ Run `stormpulse init` to generate a config interactively - see the [Setup Guide]
 | `garage` | `container_name` | Docker container name for Garage (e.g. `garaged`) |
 | `garage` | `config_path` | Path to Garage config file |
 | `garage` | `hint_file` | Absolute path to a JSON file, owned by the agent's user, that names bucket ids to re-read on the next push; with it set, a `ListBuckets` membership diff runs every minute and every bucket is re-read every five minutes instead of every push (optional; unset keeps the walk on every push) |
+| `zfs` | `enabled` | Report ZFS pool health every five minutes: one `zfs` / `pool_reading` event per pool and the whole pool in the state blob. Read only; needs OpenZFS 2.3 or newer (optional, default: absent). [ADR CORE-013](_architecture/adrs/core/013-zfs-pool-health-integration.md) |
+| `zfs` | `zpool_binary` | Absolute path to `zpool` (optional, default `/usr/sbin/zpool`) |
 
 ## Documentation
 

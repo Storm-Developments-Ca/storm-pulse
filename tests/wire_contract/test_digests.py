@@ -293,7 +293,7 @@ def test_sources_ride_inside_the_contract_digest_but_not_the_v1_digest() -> None
 # The digest deployed agents advertise and consumers compare. Pinned literally:
 # the commands section must never move it, and a deliberate move is a fleet event.
 _INTEGRATIONS_DIGEST = (
-    "sha256:2a36d610664c613cacf6fae9d14e38caf718601449aed32a1931419a7ece9dd6"
+    "sha256:bdd27d99784b1bbfd1f78d9a023b68ef36679f345c1ec533f7ae9c709aa4324b"
 )
 
 

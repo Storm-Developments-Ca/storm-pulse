@@ -2067,10 +2067,14 @@
         }
       },
       "result": null
+    },
+    "zfs_refresh": {
+      "params": {},
+      "result": null
     }
   },
-  "contract_digest": "sha256:8e0248a0812dda46b7a05d339ab6738575c18db913ef04f20b895a66b4bddf9d",
-  "digest": "sha256:2a36d610664c613cacf6fae9d14e38caf718601449aed32a1931419a7ece9dd6",
+  "contract_digest": "sha256:48acc9428ae91c64b324067da4b494cb80cd034a5b1e7bb282ac4914f4ce6a55",
+  "digest": "sha256:bdd27d99784b1bbfd1f78d9a023b68ef36679f345c1ec533f7ae9c709aa4324b",
   "digest_covers": "integrations",
   "integration_events": {
     "segment": {
@@ -2157,6 +2161,41 @@
         }
       },
       "root": "GarageState"
+    },
+    "zfs": {
+      "classes": {
+        "ZfsPool": {
+          "error_count": null,
+          "logs": "ZfsVdev",
+          "name": null,
+          "scan": "ZfsScan",
+          "spares": "ZfsVdev",
+          "state": null,
+          "vdevs": "ZfsVdev"
+        },
+        "ZfsScan": {
+          "end_epoch_seconds": null,
+          "errors": null,
+          "examined_bytes": null,
+          "function": null,
+          "start_epoch_seconds": null,
+          "state": null,
+          "to_examine_bytes": null
+        },
+        "ZfsState": {
+          "pools": "ZfsPool"
+        },
+        "ZfsVdev": {
+          "checksum_errors": null,
+          "children": "ZfsVdev",
+          "name": null,
+          "read_errors": null,
+          "state": null,
+          "vdev_type": null,
+          "write_errors": null
+        }
+      },
+      "root": "ZfsState"
     }
   },
   "messages": {
@@ -2699,6 +2738,20 @@
             "category",
             "error",
             "reason"
+          ]
+        },
+        "zfs": {
+          "pool_reading": [
+            "bad_devices",
+            "bad_devices_more",
+            "checksum_errors",
+            "data_errors",
+            "pool",
+            "read_errors",
+            "scan_function",
+            "scan_state",
+            "state",
+            "write_errors"
           ]
         }
       }

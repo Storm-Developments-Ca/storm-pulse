@@ -158,6 +158,11 @@ A JSON file at `[garage] hint_file`, written by another process on the box,
 naming bucket ids to re-read before the five-minute walk. Trusted only past
 seven checks; a refused file costs a re-read, never steers one.
 
+**Bad device**:
+In a `zfs` / `pool_reading`, a data or log vdev that is not `ONLINE` or shows a
+count above 0, or a spare that is `FAULTED`, `UNAVAIL` or `REMOVED`. An idle
+`AVAIL` spare is not one. The agent lists them; it never judges the pool.
+
 **Checkpoint**:
 A log group's stored position: the end of what the control plane has ACKed
 with nothing unconfirmed before it. Shipping resumes from it; it never moves

@@ -49,6 +49,7 @@ def _every_buildable_command() -> set[str]:
         | {"garage_refresh"}
         | set(build_caddy_specs(caddy))
         | set(build_rclone_specs(RcloneConfig(enabled=True)))
+        | {"zfs_refresh"}
     )
 
 
