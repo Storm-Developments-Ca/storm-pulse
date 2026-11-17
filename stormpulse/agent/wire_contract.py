@@ -18,7 +18,6 @@ from stormpulse.auth import sign_envelope
 from stormpulse.commands.registry import COMMAND_REGISTRY
 from stormpulse.config import CommandSpec, ParamDef
 from stormpulse.events import declared_events, declared_integration_events
-from stormpulse.garage.wire_shape import garage_wire_shape
 from stormpulse.integrations import integration_command_specs, registered_integrations
 from stormpulse.protocol import (
     MESSAGES,
@@ -59,11 +58,15 @@ _NOTES: dict[MessageType, str] = {
 def wire_contract_integrations() -> dict[str, Any]:
     """Every publishing Integration's declared shape, keyed by integration id.
 
-    One entry today. A second Integration that starts publishing a state blob
-    adds itself here, which is the point of the map: its arrival changes the
-    digest, and a consumer finds out at the next connect.
+    Read from the registry, never by name: an Integration that starts
+    publishing a state blob declares ``wire_shape`` on its own contract. Its
+    arrival changes the digest, and a consumer finds out at the next connect.
     """
-    return {"garage": garage_wire_shape()}
+    return {
+        integ.id: integ.wire_shape()
+        for integ in registered_integrations()
+        if integ.in_release_catalog and integ.wire_shape is not None
+    }
 
 
 def wire_contract_commands() -> dict[str, Any]:

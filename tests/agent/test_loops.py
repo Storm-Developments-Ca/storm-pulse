@@ -157,6 +157,32 @@ async def test_integration_state_loop_updates_state(
 
 @pytest.mark.asyncio
 @patch.object(GarageStateReader, "collect")
+async def test_a_collect_that_raises_emits_one_event_naming_the_integration(
+    mock_collect: MagicMock,
+    agent_with_garage: Callable[..., Agent],
+    shutdown: asyncio.Event,
+) -> None:
+    """The exception's text stays on the host; its class name and the id leave."""
+
+    def collect_once(config: object) -> object:
+        shutdown.set()
+        raise RuntimeError("GET http://127.0.0.1:3903/v2/GetClusterStatus refused")
+
+    mock_collect.side_effect = collect_once
+    ag = agent_with_garage()
+    events.buffer().drain("before")
+    await loops.integration_state_loop(ag, AsyncMock(), "garage")
+    failed = [
+        e for e in events.buffer().drain("after") if e["kind"] == "collect_failed"
+    ]
+    assert [(e["source"], e["integration"], e["error"]) for e in failed] == [
+        ("integrations", "garage", "RuntimeError")
+    ]
+    assert failed[0]["trigger"] == "periodic_walk"
+
+
+@pytest.mark.asyncio
+@patch.object(GarageStateReader, "collect")
 async def test_integration_state_loop_folds_what_the_read_said_of_itself(
     mock_collect: MagicMock,
     agent_with_garage: Callable[..., Agent],

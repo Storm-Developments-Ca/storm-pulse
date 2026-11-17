@@ -59,6 +59,15 @@ def check_integration_contract() -> list[str]:
                     "accepted command is declared)",
                 )
             )
+        if integ.collect_state is not None and integ.wire_shape is None:
+            violations.append(
+                _about(
+                    integ,
+                    "collects state but declares no wire_shape, so its blob "
+                    "would ship outside the wire contract (CORE-008: every "
+                    "emitted shape is declared)",
+                )
+            )
         for parser in integ.log_enrichers or {}:
             owner = enricher_owners.setdefault(parser, integ.id)
             if owner != integ.id:

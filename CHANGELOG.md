@@ -19,6 +19,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `VERSION_CODENAME` sends nothing. The register OS block also carries `codename`.
   This adds a message type, so the contract digest moves: update the control plane
   first, then the agents.
+- **A state read that fails says so on the wire.** When an Integration's periodic
+  collect raises, the agent emits one `integrations` / `collect_failed` event
+  carrying the Integration's id and the exception's class name. The exception's
+  text stays in the host's journal. This adds an event source, so the contract
+  digest moves with the entry above.
+
+### Changed
+
+- **An Integration declares its own state shape.** The contract gains an optional
+  `wire_shape`, required with `collect_state`, and the wire contract reads every
+  shape from the registry. Garage's shape and the v1 digest are byte-identical.
 
 ### Fixed
 

@@ -218,18 +218,19 @@ def test_sequence_steps_and_step_index_are_declared_and_signed() -> None:
 
 
 def test_events_batch_entry_lists_every_source_and_kind_the_agent_declares() -> None:
-    """``sources`` is the registry verbatim: eight sources, eleven kinds today, the
+    """``sources`` is the registry verbatim: nine sources, twelve kinds today, the
     envelope fields never among a kind's fields. No other entry carries it."""
     messages = wire_contract_messages()
     sources = messages["events.batch"]["sources"]
     assert sources == declared_events()
-    assert sum(len(kinds) for kinds in sources.values()) == 11
+    assert sum(len(kinds) for kinds in sources.values()) == 12
     assert set(sources) == {
         "auth",
         "cert",
         "commands",
         "events",
         "garage_admin",
+        "integrations",
         "jobs",
         "signoff",
         "ws",

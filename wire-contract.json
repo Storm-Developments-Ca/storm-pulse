@@ -2069,7 +2069,7 @@
       "result": null
     }
   },
-  "contract_digest": "sha256:3f0a25c79b7caad4785a48754a5df5590adf0f30f1e11707c9aa3535955afca4",
+  "contract_digest": "sha256:8e0248a0812dda46b7a05d339ab6738575c18db913ef04f20b895a66b4bddf9d",
   "digest": "sha256:2a36d610664c613cacf6fae9d14e38caf718601449aed32a1931419a7ece9dd6",
   "digest_covers": "integrations",
   "integration_events": {
@@ -2662,6 +2662,12 @@
             "slowest_endpoint",
             "slowest_ms",
             "total_ms"
+          ]
+        },
+        "integrations": {
+          "collect_failed": [
+            "error",
+            "integration"
           ]
         },
         "jobs": {

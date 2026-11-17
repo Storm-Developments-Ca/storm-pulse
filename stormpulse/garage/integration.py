@@ -14,6 +14,7 @@ from stormpulse.garage.config import GarageConfig, parse_garage_config
 from stormpulse.garage.investigate import run_health
 from stormpulse.garage.preconditions import run_preconditions
 from stormpulse.garage.state import GarageBucket, GarageState
+from stormpulse.garage.wire_shape import garage_wire_shape
 from stormpulse.integrations import (
     Integration,
     InvestigationSpec,
@@ -87,6 +88,7 @@ GARAGE_INTEGRATION = Integration(
     discover=_discover,
     collect_state=_collect_state,
     collect_state_fresh=_collect_state_fresh,
+    wire_shape=garage_wire_shape,
     read_affected=_read_affected,
     log_enrichers={"garage_s3": _log_enricher},
     capabilities=(Capability("garage.admin.v1", "garage"),),

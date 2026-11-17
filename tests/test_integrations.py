@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from dataclasses import fields
+from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +16,10 @@ from stormpulse.agent.integrations_runtime import (
     build_integrations_payload,
     integration_components,
 )
-from stormpulse.agent.wire_contract import wire_contract_commands
+from stormpulse.agent.wire_contract import (
+    wire_contract_commands,
+    wire_contract_integrations,
+)
 from stormpulse.config import CommandSpec
 from stormpulse.integrations import (
     Integration,
@@ -483,6 +486,52 @@ def test_state_collector_without_declared_config_is_a_contract_violation(
     )
     with pytest.raises(LookupError, match="notional"):
         wire_contract_commands()
+
+
+def test_state_collector_without_wire_shape_is_a_contract_violation(
+    isolated_registry: None,
+) -> None:
+    """Function 5: a blob nobody declared cannot ship; declaring the shape clears it."""
+    from fitness.integration_contract import check_integration_contract
+
+    def about_shape() -> list[str]:
+        return [v for v in check_integration_contract() if "wire_shape" in v]
+
+    assert about_shape() == []
+    bare = Integration(
+        id="notional",
+        parse_config=lambda raw: raw,
+        enabled=lambda c: True,
+        collect_state=lambda cfg: None,
+        declared_config={"enabled": True},
+    )
+    register_integration(bare)
+    assert len(about_shape()) == 1 and "notional" in about_shape()[0]
+    registry._integrations[-1] = replace(bare, wire_shape=lambda: {"root": "N"})
+    assert about_shape() == []
+
+
+def test_a_declared_wire_shape_reaches_the_contract_under_its_id(
+    isolated_registry: None,
+) -> None:
+    """No Integration is named in ``agent/``: the registry is the only source."""
+    shape = {"root": "Notional", "classes": {"Notional": {"pools": "list"}}}
+    before = wire_contract_integrations()
+    register_integration(
+        Integration(
+            id="notional",
+            parse_config=lambda raw: raw,
+            enabled=lambda c: True,
+            collect_state=lambda cfg: None,
+            wire_shape=lambda: shape,
+            declared_config={"enabled": True},
+        )
+    )
+    assert wire_contract_integrations() == {**before, "notional": shape}
+    registry._integrations[-1] = replace(
+        registry._integrations[-1], in_release_catalog=False
+    )
+    assert wire_contract_integrations() == before
 
 
 def test_envelope_carries_the_push_envelope_as_the_runtime_holds_it() -> None:

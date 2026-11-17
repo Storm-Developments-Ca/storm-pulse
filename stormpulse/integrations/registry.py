@@ -62,6 +62,9 @@ Preconditions = Callable[[Any], str | None]
 # second map to drift against.
 BuildSpecs = Callable[[Any], dict[str, CommandSpec]]
 CollectState = Callable[[Any], "StateBlob | None"]
+# The declared shape of the blob ``collect_state`` returns (CORE-008): root class
+# name plus every class reached from it. Built from the live classes on each call.
+WireShape = Callable[[], dict[str, Any]]
 # Post-mutation targeted re-read: given config, the current snapshot (id planning
 # only), and the mutation's params, return only the freshly re-read items.
 ReadAffected = Callable[[Any, Any, Mapping[str, Any]], list[Any]]
@@ -127,6 +130,9 @@ class Integration:
     # an explicit refresh means "the operator just changed something".
     # When absent, refresh uses ``collect_state``.
     collect_state_fresh: CollectState | None = None
+    # Required with ``collect_state`` (Function 5): the wire contract publishes
+    # it under this Integration's id, so a state blob never ships undeclared.
+    wire_shape: WireShape | None = None
     # Optional post-mutation targeted re-read; the generic dispatch hook fires
     # it after a mutating job succeeds and pushes the merged snapshot.
     read_affected: ReadAffected | None = None

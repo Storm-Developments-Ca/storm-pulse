@@ -33,6 +33,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# A reader that raises says so on the wire, not only in the journal. The class
+# name alone: exception text can carry a URL, a path or a process's stderr.
+_COLLECT_FAILED = "collect_failed"
+events.declare_event("integrations", _COLLECT_FAILED, {"integration", "error"})
+
 
 async def sleep_or_shutdown(
     shutdown: asyncio.Event,
@@ -99,8 +104,14 @@ async def integration_state_loop(
             if state is not None:
                 replace_runtime_state(runtime, state)
                 logger.debug("Refreshed %s state", integ_id)
-        except Exception:
+        except Exception as exc:
             logger.warning("Failed to collect %s state", integ_id, exc_info=True)
+            events.emit(
+                _COLLECT_FAILED,
+                source="integrations",
+                integration=integ_id,
+                error=type(exc).__name__,
+            )
         if await sleep_or_shutdown(agent.shutdown, interval):
             return
 
