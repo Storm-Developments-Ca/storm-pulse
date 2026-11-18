@@ -24,7 +24,7 @@ with a dated deprecation banner. The control-plane half (the dual-speak
 window, its tripwire, the fallback branches deleted) is its own ADR in the
 control plane's repo.
 
-**Amendment proposed 2026-11-18 (decision 6 and Privacy), seal pending.** An
+**Amendment 2026-11-18 (decision 6 and Privacy), sealed in `a296e68`.** An
 alert event gets its own message kind and may carry the source IP of the
 request that raised it. The text it replaces is struck in place, not deleted.
 
