@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from websockets.asyncio.client import ClientConnection
 
 from stormpulse import __version__
+from stormpulse.agent import outbox
 from stormpulse.agent.integrations_runtime import (
     build_integrations_payload,
     integration_components,
@@ -88,7 +89,7 @@ async def send_register(agent: Agent, ws: ClientConnection, url: str) -> str:
         # and dies with the socket (reconnect.py). Ids ride here once jobs outlive one.
         in_flight=[],
     )
-    await ws.send(register.to_json())
+    await outbox.send(ws, register)
     logger.info("Sent register (v%s)", __version__)
     if agent.pulse_logger is not None:
         agent.pulse_logger.info(

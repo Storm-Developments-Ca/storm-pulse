@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import random
 import time
@@ -13,7 +14,7 @@ from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed
 
 from stormpulse import events
-from stormpulse.agent import dispatch, loops
+from stormpulse.agent import dispatch, loops, outbox
 from stormpulse.agent.integrations_runtime import discard_pending_pushes
 from stormpulse.agent.packages_push import packages_push_loop
 from stormpulse.agent.register import await_register_ok, send_register
@@ -22,7 +23,7 @@ from stormpulse.agent.signoff_nag import signoff_nag_loop
 from stormpulse.agent.signoff_push import signoff_state_push_loop
 from stormpulse.commands.jobs import JobManager
 from stormpulse.integrations import LogEnricher, registered_integrations
-from stormpulse.protocol import CancelReason, Envelope, ProtocolError
+from stormpulse.protocol import CancelReason, ProtocolError
 
 if TYPE_CHECKING:
     from stormpulse.agent import Agent
@@ -172,11 +173,8 @@ async def _run_session(
     if not agent.session_compatibility.compatible:
         logger.warning("%s", agent.session_compatibility.guidance)
 
-    async def ws_send(env: Envelope) -> None:
-        await ws.send(env.to_json())
-
     agent_id = agent.config.agent.id
-    agent.job_manager = JobManager(agent_id, ws_send)
+    agent.job_manager = JobManager(agent_id, functools.partial(outbox.send, ws))
     try:
         # Batches the previous connection never acked go back to the
         # buffer front so the new session's events loop re-ships them.

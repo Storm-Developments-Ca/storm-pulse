@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from websockets.asyncio.client import ClientConnection
 from websockets.exceptions import ConnectionClosed
 
+from stormpulse.agent import outbox
 from stormpulse.agent.loops import sleep_or_shutdown
 from stormpulse.protocol import InventoryPackagesPayload, make
 from stormpulse.system_inventory import collect_source_packages
@@ -41,7 +42,7 @@ async def _send_once(
     if payload is None:
         return False
     try:
-        await ws.send(make(agent_id, payload).to_json())
+        await outbox.send(ws, make(agent_id, payload))
     except ConnectionClosed:
         raise
     except Exception:

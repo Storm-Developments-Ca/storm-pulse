@@ -28,6 +28,71 @@ from tests.helpers import (
 )
 
 # ---------------------------------------------------------------------------
+# sleep_or_shutdown
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_set_wake_cuts_the_sleep_short_and_is_not_shutdown() -> None:
+    shutdown, wake = asyncio.Event(), asyncio.Event()
+    asyncio.get_running_loop().call_later(0.01, wake.set)
+    started = asyncio.get_running_loop().time()
+    fired = await loops.sleep_or_shutdown(shutdown, 10.0, wake=wake)
+    assert asyncio.get_running_loop().time() - started < 1.0
+    assert fired is False and wake.is_set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("set_wake", [False, True])
+async def test_shutdown_reads_true_with_or_without_a_wake(*, set_wake: bool) -> None:
+    shutdown, wake = asyncio.Event(), asyncio.Event()
+    shutdown.set()
+    if set_wake:
+        wake.set()
+    assert await loops.sleep_or_shutdown(shutdown, 10.0, wake=wake) is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shutdown_set", [False, True])
+async def test_without_a_wake_only_shutdown_reads_true(*, shutdown_set: bool) -> None:
+    shutdown = asyncio.Event()
+    if shutdown_set:
+        shutdown.set()
+    assert await loops.sleep_or_shutdown(shutdown, 0.01) is shutdown_set
+
+
+@pytest.mark.asyncio
+async def test_an_unset_wake_sleeps_the_whole_interval() -> None:
+    started = asyncio.get_running_loop().time()
+    fired = await loops.sleep_or_shutdown(asyncio.Event(), 0.05, wake=asyncio.Event())
+    assert fired is False
+    assert asyncio.get_running_loop().time() - started >= 0.04
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_sleep_leaves_no_waiter_behind() -> None:
+    before = asyncio.all_tasks()
+    sleeper = asyncio.ensure_future(
+        loops.sleep_or_shutdown(asyncio.Event(), 10.0, wake=asyncio.Event())
+    )
+    await asyncio.sleep(0.01)
+    sleeper.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await sleeper
+    assert asyncio.all_tasks() == before
+
+
+@pytest.mark.asyncio
+async def test_a_woken_sleep_leaves_no_waiter_behind() -> None:
+    # The log loop wakes on every ACK; a leaked shutdown waiter per wake grows forever.
+    before = asyncio.all_tasks()
+    wake = asyncio.Event()
+    wake.set()
+    assert await loops.sleep_or_shutdown(asyncio.Event(), 10.0, wake=wake) is False
+    assert asyncio.all_tasks() == before
+
+
+# ---------------------------------------------------------------------------
 # Heartbeat loop
 # ---------------------------------------------------------------------------
 
@@ -401,6 +466,48 @@ async def test_log_loop_drains_a_backlog_on_each_ack_not_each_interval(
     finally:
         store.close()
     assert len(sent) == 3
+
+
+@pytest.mark.asyncio
+async def test_log_loop_waits_the_interval_after_a_partial_batchs_ack(
+    agent: Agent, shutdown: asyncio.Event, tmp_path: Path
+) -> None:
+    """Only a full batch reads again on its ACK. A partial one waits the interval,
+    so a line written after its ACK stays unread inside one ten-second tick."""
+    log, group = _pulse_log_group(tmp_path)
+    store = LogPositionStore(tmp_path / "pos.db")
+    shipper = LogShipper(group, LogTailer(group, store))
+    agent.shippers["pulse"] = shipper
+    sent: list[str] = []
+    acks: set[asyncio.Task[None]] = set()
+
+    async def ack_later(batch_id: str) -> None:
+        await asyncio.sleep(0.02)
+        receipt = agent.pending_batches.peek(batch_id)
+        assert receipt is not None and shipper.confirm(receipt)
+        with log.open("a") as fh:
+            fh.write(log.read_text().splitlines()[0] + "\n")
+        agent.pending_batches.pop(batch_id)
+
+    async def send(msg: str) -> None:
+        sent.append(msg)
+        acks.add(asyncio.create_task(ack_later(json.loads(msg)["payload"]["batch_id"])))
+
+    ws = AsyncMock()
+    ws.send = AsyncMock(side_effect=send)
+
+    async def stop_soon() -> None:
+        await asyncio.sleep(0.3)
+        shutdown.set()
+
+    try:
+        await asyncio.gather(
+            loops.log_loop(agent, ws, "pulse", lambda: None), stop_soon()
+        )
+        await asyncio.gather(*acks)
+    finally:
+        store.close()
+    assert len(sent) == 1
 
 
 def _reads_ahead_tailer(line: str) -> MagicMock:

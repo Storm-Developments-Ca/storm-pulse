@@ -32,7 +32,7 @@ _LOAD = CapabilityRequest.INTEGRATION_LOAD
 _CONTRIBUTOR = CapabilityRequest.COMMAND_CONTRIBUTOR
 
 
-class _Tripwires:
+class Tripwires:
     """Records every adapter callable that runs; any record is a breach."""
 
     def __init__(self) -> None:
@@ -53,29 +53,29 @@ class _Tripwires:
 
 def check_external_fence() -> list[str]:
     """Return violation strings; empty list means clean."""
-    trips = _Tripwires()
-    sdk, grant = _probe(trips)
+    trips = Tripwires()
+    sdk, grant = probe(trips)
     with tempfile.TemporaryDirectory(prefix="fitness-fence-") as tmp:
         state = Path(tmp)
-        _persist(state, grant)
+        persist_grant(state, grant)
         integ = _translate(sdk, grant, state)
         assert integ.specs is not None
         specs = integ.specs({})
         trips.reached.clear()
 
-        _persist(
+        persist_grant(
             state, dataclasses.replace(grant, revoked_capabilities=(_CONTRIBUTOR,))
         )
         violations = _commands_still_run(specs, trips)
         violations += trips.drain("command_contributor revoked")
 
-        _persist(state, dataclasses.replace(grant, revoked_capabilities=(_LOAD,)))
+        persist_grant(state, dataclasses.replace(grant, revoked_capabilities=(_LOAD,)))
         violations += _callbacks_not_refused(integ)
         violations += trips.drain("integration_load revoked")
     return violations
 
 
-def _probe(trips: _Tripwires) -> tuple[SdkIntegration, SealedGrantV1]:
+def probe(trips: Tripwires) -> tuple[SdkIntegration, SealedGrantV1]:
     """An adapter with one command per executing mode and every hook a tripwire."""
 
     async def job(_progress: Any) -> SdkJobOutcome:
@@ -111,7 +111,7 @@ def _probe(trips: _Tripwires) -> tuple[SdkIntegration, SealedGrantV1]:
     return SdkIntegration(id=_ID, **hooks), grant
 
 
-def _commands_still_run(specs: dict[str, CommandSpec], trips: _Tripwires) -> list[str]:
+def _commands_still_run(specs: dict[str, CommandSpec], trips: Tripwires) -> list[str]:
     violations: list[str] = []
     for name, spec in specs.items():
         if spec.authorize is None or spec.authorize() is None:
@@ -142,7 +142,7 @@ def _digest(pair: str) -> str:
     return "sha256:" + pair * 32
 
 
-def _persist(state: Path, grant: SealedGrantV1) -> None:
+def persist_grant(state: Path, grant: SealedGrantV1) -> None:
     path = grants.grant_path(state, grant.integration_id, grant.package_digest)
     path.parent.mkdir(parents=True, exist_ok=True)
     layout.atomic_write(path, layout.canonical_json(grants.to_dict(grant)))

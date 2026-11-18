@@ -1,9 +1,9 @@
-"""Fitness harness: Functions 2-20, never fail-fast; baseline.txt suppresses by match.
+"""Fitness harness: Functions 2-22, never fail-fast; baseline.txt suppresses by match.
 
 CORE-001 defines 1-4 (1 is ``lint-imports``), CORE-005 5-6, CORE-007 7-8, CORE-008 9;
-10-11 guard what readers are told; 12 holds CI to `make check`; 13-14 the seal and
-the signing key; 15 one JSON encoder; 16 every event declared; 17 no faked host
-identity; 18 the cursor contract; 19 the external grant fence; 20 per-step reseal.
+10-11 guard what readers are told; 12 CI runs `make check`; 13-14 the seal and the
+signing key; 15 one JSON encoder; 16 every event declared; 17 no faked host identity;
+18 cursors; 19 the grant fence; 20 per-step reseal; 21 SDK fields; 22 one outbox.
 """
 
 from __future__ import annotations
@@ -25,7 +25,9 @@ from fitness.no_listener import check_no_listener
 from fitness.no_shell import check_no_shell
 from fitness.no_signing_key import check_no_signing_key
 from fitness.one_encoder import check_one_encoder
+from fitness.one_outbox import check_one_outbox
 from fitness.private_imports import check_private_imports
+from fitness.sdk_translation import check_sdk_translation
 from fitness.self_contained_docs import check_self_contained_docs
 from fitness.shell_hatches import check_shell_hatches_sealed
 from fitness.wire_contract import check_wire_contract
@@ -86,6 +88,11 @@ def main() -> int:
             "Function 20 - every hatch execution rechecks the seal",
             check_hatch_rechecks_seal,
         ),
+        (
+            "Function 21 - every SDK field reaches the runtime or is host-only",
+            check_sdk_translation,
+        ),
+        ("Function 22 - one owner for outbound frames", check_one_outbox),
     ]:
         violations = check()
         seen.update(violations)

@@ -230,6 +230,32 @@ async def test_session_starts_the_loops_after_a_spoken_register_ok(
 
 
 @pytest.mark.asyncio
+async def test_the_sessions_job_manager_sends_json_on_the_sessions_socket(
+    agent: Agent, recorded_tasks: list[str]
+) -> None:
+    """A job's frame leaves as the envelope's JSON on this session's socket."""
+    from stormpulse.agent.reconnect import _run_session
+    from stormpulse.protocol import HeartbeatPayload, make
+
+    frame = make(agent.config.agent.id, HeartbeatPayload())
+    delivered: list[bool] = []
+
+    class SendsOnEnter(_RecordingTaskGroup):
+        async def __aenter__(self) -> SendsOnEnter:
+            assert agent.job_manager is not None
+            delivered.append(await agent.job_manager.send_now(frame))
+            return self
+
+    ws = _ws_answering(
+        _register_ok({"protocol": SPEAKS[-1], "contract_digest": CONTRACT_DIGEST})
+    )
+    with patch("asyncio.TaskGroup", SendsOnEnter):
+        await _run_session(agent, ws, "wss://cp/ws/")
+    assert delivered == [True]
+    ws.send.assert_awaited_once_with(frame.to_json())
+
+
+@pytest.mark.asyncio
 async def test_session_starts_one_spool_loop_per_declared_source(
     agent: Agent, recorded_tasks: list[str]
 ) -> None:

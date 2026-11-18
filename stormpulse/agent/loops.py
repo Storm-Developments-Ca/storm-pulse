@@ -13,6 +13,7 @@ from websockets.asyncio.client import ClientConnection
 from websockets.exceptions import ConnectionClosed
 
 from stormpulse import events
+from stormpulse.agent import outbox
 from stormpulse.agent.event_spool import SpoolFeeder
 from stormpulse.agent.integrations_runtime import (
     build_metrics_envelope,
@@ -42,13 +43,25 @@ events.declare_event("integrations", _COLLECT_FAILED, {"integration", "error"})
 async def sleep_or_shutdown(
     shutdown: asyncio.Event,
     interval: float,
+    *,
+    wake: asyncio.Event | None = None,
 ) -> bool:
-    """Sleep *interval* seconds; returns ``True`` if shutdown fired, ``False`` on timeout."""
+    """Sleep *interval* seconds, cut short by shutdown or a set *wake*.
+    Returns ``True`` only for shutdown; a caller that cares reads ``wake.is_set()``."""
+    if wake is None:
+        try:
+            await asyncio.wait_for(shutdown.wait(), timeout=interval)
+            return True
+        except TimeoutError:
+            return False
+    waits = {asyncio.ensure_future(shutdown.wait()), asyncio.ensure_future(wake.wait())}
     try:
-        await asyncio.wait_for(shutdown.wait(), timeout=interval)
-        return True
-    except TimeoutError:
-        return False
+        await asyncio.wait(waits, timeout=interval, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in waits:
+            task.cancel()
+        await asyncio.gather(*waits, return_exceptions=True)
+    return shutdown.is_set()
 
 
 async def heartbeat_loop(agent: Agent, ws: ClientConnection) -> None:
@@ -57,7 +70,7 @@ async def heartbeat_loop(agent: Agent, ws: ClientConnection) -> None:
     agent_id = agent.config.agent.id
     while not agent.shutdown.is_set():
         heartbeat = make(agent_id, HeartbeatPayload())
-        await ws.send(heartbeat.to_json())
+        await outbox.send(ws, heartbeat)
         logger.debug("Sent heartbeat %s", heartbeat.id)
         if await sleep_or_shutdown(agent.shutdown, interval):
             return
@@ -70,7 +83,7 @@ async def metrics_loop(agent: Agent, ws: ClientConnection) -> None:
         envelope = None
         try:
             envelope = await build_metrics_envelope(agent)
-            await ws.send(envelope.to_json())
+            await outbox.send(ws, envelope)
             logger.debug("Sent metrics push %s", envelope.id)
         except ConnectionClosed:
             if envelope is not None:
@@ -150,25 +163,9 @@ async def log_loop(
 
         # A full batch means a backlog: read again when its ACK moves the
         # Checkpoint, so a burst drains at wire speed instead of one batch an interval.
-        if wait_on_ack:
-            await _released_or_shutdown(agent, group_name, interval)
-            continue
-        if await sleep_or_shutdown(agent.shutdown, interval):
+        wake = pending.released(group_name) if wait_on_ack else None
+        if await sleep_or_shutdown(agent.shutdown, interval, wake=wake):
             return
-
-
-async def _released_or_shutdown(agent: Agent, group: str, timeout: float) -> None:
-    """Wait for ``group``'s batch to be ACKed or pruned, for shutdown, or ``timeout``."""
-    waits = {
-        asyncio.ensure_future(agent.pending_batches.wait_released(group)),
-        asyncio.ensure_future(agent.shutdown.wait()),
-    }
-    _, unfinished = await asyncio.wait(
-        waits, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
-    )
-    for task in unfinished:
-        task.cancel()
-    await asyncio.gather(*unfinished, return_exceptions=True)
 
 
 async def _ship_one(
@@ -202,7 +199,7 @@ async def _ship_one(
     )
     envelope = make(agent.config.agent.id, log_batch)
     agent.pending_batches.add(batch_id, batch.receipt)
-    await ws.send(envelope.to_json())
+    await outbox.send(ws, envelope)
     # INFO + duration_ms while shipping is being proven out; drop to
     # debug once steady.
     duration_ms = int((time.monotonic() - started) * 1000)
@@ -237,7 +234,7 @@ async def events_loop(agent: Agent, ws: ClientConnection) -> None:
             if batch:
                 events_batch = EventsBatchPayload(batch_id=batch_id, events=batch)
                 envelope = make(agent_id, events_batch)
-                await ws.send(envelope.to_json())
+                await outbox.send(ws, envelope)
                 logger.debug("Shipped events.batch %s events=%d", batch_id, len(batch))
         except ConnectionClosed:
             raise

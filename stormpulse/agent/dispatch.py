@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from websockets.asyncio.client import ClientConnection
 
 from stormpulse import events
+from stormpulse.agent import outbox
 from stormpulse.agent.acks import (
     handle_ack,
     handle_error,
@@ -124,7 +125,7 @@ async def refuse_incompatible_command(
         sequence_id=sequence_id,
         step_index=step_index,
     )
-    await ws.send(make(agent.config.agent.id, result).to_json())
+    await outbox.send(ws, make(agent.config.agent.id, result))
     return True
 
 
@@ -158,12 +159,13 @@ async def dispatch_message(
     except ProtocolError as exc:
         # CORE-011 d2: one `error` frame naming the reason and the type, the socket kept.
         logger.warning("Refused message (%s): %s", exc.reason, exc)
-        await ws.send(
+        await outbox.send(
+            ws,
             make_error(
                 agent.config.agent.id,
                 exc.reason,
                 exc.msg_type or (envelope.type.value if envelope is not None else None),
-            ).to_json()
+            ),
         )
         return
 
@@ -184,7 +186,7 @@ async def handle_command_request(
 
     refusal = refusal_for(agent, payload.command, envelope.id, envelope.id)
     if refusal is not None:
-        await ws.send(make(agent.config.agent.id, refusal).to_json())
+        await outbox.send(ws, make(agent.config.agent.id, refusal))
         return
 
     if cmd_def is not None and cmd_def.mode == "refresh":
@@ -287,7 +289,7 @@ async def _send_result(
 ) -> None:
     """Send a ``command.result`` envelope and log the outcome."""
     response = make(agent.config.agent.id, result)
-    await ws.send(response.to_json())
+    await outbox.send(ws, response)
     logger.info(
         "Sent result for %r: success=%s, %dms",
         result.command,
@@ -389,7 +391,7 @@ async def dispatch_long_running(
             FailureReason.SESSION_CLOSING,
             _SESSION_CLOSING,
         )
-        await ws.send(make(agent.config.agent.id, failure).to_json())
+        await outbox.send(ws, make(agent.config.agent.id, failure))
         return
 
     # Same regex-param-validation as the subprocess path; closes the dispatch asymmetry.
@@ -501,9 +503,9 @@ async def handle_command_sequence(
     names = [step.command for step in payload.steps]
     logger.info("Executing sequence %s: %s", payload.sequence_id, names)
 
-    def step_result(result: CommandResultPayload, index: int) -> str:
+    def step_result(result: CommandResultPayload, index: int) -> Envelope:
         stamped = replace(result, sequence_id=payload.sequence_id, step_index=index)
-        return make(agent.config.agent.id, stamped).to_json()
+        return make(agent.config.agent.id, stamped)
 
     # Deflect a now-unsealed hatch missing from the boot registry before the
     # whitelist rejects it as unknown and fires the alarm (ADR CORE-004).
@@ -517,7 +519,7 @@ async def handle_command_sequence(
             restart_cmd,
         )
         result = restart_pending_result(str(uuid.uuid4()), restart_cmd)
-        await ws.send(step_result(result, names.index(restart_cmd)))
+        await outbox.send(ws, step_result(result, names.index(restart_cmd)))
         return
 
     for index, name in enumerate(names):
@@ -532,7 +534,7 @@ async def handle_command_sequence(
             failure = CommandResultPayload.failed(
                 str(uuid.uuid4()), name, _UNKNOWN_GROUP, exc.reason, str(exc)
             )
-            await ws.send(step_result(failure, index))
+            await outbox.send(ws, step_result(failure, index))
             return
 
     # Whole-batch seal check: a sealed batch runs no step (ADR CORE-004).
@@ -545,7 +547,7 @@ async def handle_command_sequence(
         )
         first_sealed = sealed_in_sequence[0]
         sealed = sealed_refusal(str(uuid.uuid4()), first_sealed, agent, envelope.id)
-        await ws.send(step_result(sealed, names.index(first_sealed)))
+        await outbox.send(ws, step_result(sealed, names.index(first_sealed)))
         return
 
     project = agent.config.project
@@ -554,7 +556,7 @@ async def handle_command_sequence(
         # The pre-check admitted the batch; a reseal or revoke since stops this step.
         refusal = refusal_for(agent, step.command, request_id, envelope.id)
         if refusal is not None:
-            await ws.send(step_result(refusal, index))
+            await outbox.send(ws, step_result(refusal, index))
             logger.warning(
                 "Sequence %s halted at step %d %r: %s",
                 payload.sequence_id,
@@ -585,7 +587,7 @@ async def handle_command_sequence(
                 else FailureReason.VALIDATION_FAILED,
                 str(exc),
             )
-        await ws.send(step_result(result, index))
+        await outbox.send(ws, step_result(result, index))
         logger.info(
             "Sequence %s step %d %r: success=%s, %dms",
             payload.sequence_id,

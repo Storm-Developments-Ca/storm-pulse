@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from websockets.asyncio.client import ClientConnection
 from websockets.exceptions import ConnectionClosed
 
+from stormpulse.agent import outbox
 from stormpulse.agent.loops import sleep_or_shutdown
 from stormpulse.protocol import SignoffStatePayload, make
 
@@ -40,7 +41,7 @@ async def signoff_state_push_loop(
         )
         envelope = make(agent_id, transition)
         try:
-            await ws.send(envelope.to_json())
+            await outbox.send(ws, envelope)
         except ConnectionClosed:
             raise
         except Exception:

@@ -45,6 +45,12 @@ The suite is extensible: a later ADR that mechanizes a new invariant adds a func
 | 14 | No publisher signing key in the agent | CORE-007 (signing lives in `authoring/`, outside the agent wheel) | `fitness/` runner |
 | 15 | One compact JSON encoder | CORE-011 d4 (one canonical form, never two) | `fitness/` runner |
 | 16 | Every emitted event is declared | CORE-011 d6 (undeclared fields refused at the agent) | `fitness/` runner |
+| 17 | Tests run as the real user | A test proves the host it runs on, never a faked uid, permission or owner | `fitness/` runner |
+| 18 | Every tailer keeps the cursor contract | Every class defining `confirm_shipped` runs the shared cursor suite | `fitness/` runner |
+| 19 | Every external seam answers to the current grant | CORE-007 D3 (registration advertises, the current grant authorizes) | `fitness/` runner |
+| 20 | Every hatch execution rechecks the seal | CORE-004 d6 (every sequence step is a dispatch) | `fitness/` runner |
+| 21 | Every SDK field reaches the runtime | CORE-007 (an adapter's declaration is translated whole, or the field is named host-only) | `fitness/` runner |
+| 22 | One owner for outbound frames | Every frame leaves through `stormpulse/agent/outbox.py`; no other module calls `.send(` | `fitness/` runner |
 
 **Function 1 - Layer topology.** `import-linter` contracts in `.importlinter` express CORE-000's four-layer model as layered contracts: Foundation below Framework below Features below Entry, with Features forbidden from importing sibling Features. Same tool the sibling django repo uses; shared tooling across the two Storm codebases is deliberate.
 
@@ -78,12 +84,16 @@ The suite is extensible: a later ADR that mechanizes a new invariant adds a func
 
 **Function 20 - Every hatch execution rechecks the seal.** CORE-004 d6: a mid-run seal takes effect on the next dispatch, and for a sequence every step is one. The check boots a throwaway agent unsealed, replaces `subprocess.run` with a recorder, and fails when a shell argv (Function 13's `SHELLS`) spawns after a sequence's earlier step reseals, or after a reseal before a single request. An unsealed control of each case must reach the shell, so a probe blinded by some other refusal fails instead of passing. Added 2026-10-26, after an audit at `46b16c2` ran a hatch step after a mid-sequence reseal: the seal was checked once per batch while the fence was already checked per step. Sealed at the commit that lands this line.
 
+**Function 21 - Every SDK field reaches the runtime.** CORE-007: the loader translates an `SdkIntegration` into the internal `Integration`. A field the translation forgets is dropped without a sound, and Function 19 walks only the `Callable` fields, so a data field such as `event_source` sits outside it. The check translates Function 19's probe adapter with every field set and fails when a field set on the SDK side is missing or empty on the `Integration` field of the same name; values are wrapped on the way across, so it checks set, never equal. A field with no runtime counterpart is named in `HOST_ONLY`, which opens as `{wizard}` (driven by the CLI) and only shrinks; a name there that is no SDK field, or that `Integration` also has, fails. Added 2026-11-18 with 0 offenders. Sealed at the commit that lands this line.
+
+**Function 22 - One owner for outbound frames.** The outbox is the one module that writes to the socket: a pass-through that catches nothing, so each producer keeps its own failure handling and the wire is unchanged. The check walks `stormpulse/` by AST and fails on any `.send(` attribute call, whatever the receiver is named, so a renamed socket is caught too. The outbox is excluded by path as the owner; elsewhere only `outbox.send` passes, and only where the module imports `outbox` from `stormpulse.agent`. Added 2026-11-18, when 20 direct socket sends in 7 files moved onto it and 0 remained. Sealed at the commit that lands this line.
+
 One candidate check - asserting every command in the registry uses an absolute binary path - remains unmechanized: most coupled to registry internals, hardest to mechanize cleanly. It stays a code-review concern until it earns its place.
 
 **Mechanization.**
 
 - Function 1 runs as `lint-imports`.
-- Functions 2 through 20 live in a `fitness/` package at the repo root: a sibling of `tests/`, deliberately not under it and not listed in `[tool.pytest.ini_options] testpaths`. Plain Python, not pytest. `python -m fitness` runs them all.
+- Functions 2 through 22 live in a `fitness/` package at the repo root: a sibling of `tests/`, deliberately not under it and not listed in `[tool.pytest.ini_options] testpaths`. Plain Python, not pytest. `python -m fitness` runs them all.
 - The `fitness/` runner runs every check and reports every violation before exiting non-zero, never fail-fast. Stopping at the first violation would hide the rest; the cost of decoupling from pytest is hand-rolled reporting, and the reporting has to be honest.
 - `make fitness` runs the whole suite: `lint-imports && python -m fitness`.
 

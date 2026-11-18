@@ -26,13 +26,14 @@ class PendingBatches:
         # loop waiting to read again wakes on the ACK, not on the interval.
         self._released: dict[str, asyncio.Event] = {}
 
-    def _release(self, group: str) -> asyncio.Event:
+    def released(self, group: str) -> asyncio.Event:
+        """``group``'s release event, set when its batch is ACKed or pruned; a sleep's wake."""
         return self._released.setdefault(group, asyncio.Event())
 
     def add(self, batch_id: str, receipt: Receipt) -> None:
         """Record a batch as in flight with the receipt of the read it carries."""
         self._entries[batch_id] = _Entry(receipt, time.monotonic())
-        self._release(receipt.group).clear()
+        self.released(receipt.group).clear()
 
     def pop(self, batch_id: str, *, release: bool = True) -> Receipt | None:
         """Resolve an ack. Returns the batch's receipt, or ``None`` if unknown.
@@ -42,7 +43,7 @@ class PendingBatches:
         if entry is None:
             return None
         if release:
-            self._release(entry.receipt.group).set()
+            self.released(entry.receipt.group).set()
         return entry.receipt
 
     def in_flight(self, group: str) -> bool:
@@ -51,7 +52,7 @@ class PendingBatches:
 
     async def wait_released(self, group: str) -> None:
         """Wait until a batch of ``group`` is ACKed or pruned; the caller bounds it."""
-        await self._release(group).wait()
+        await self.released(group).wait()
 
     def peek(self, batch_id: str) -> Receipt | None:
         """The batch's receipt, still pending: confirm it, then ``pop``, so no read sees it lost."""
@@ -67,7 +68,7 @@ class PendingBatches:
         cut = (now if now is not None else time.monotonic()) - self._ack_timeout
         stale = [bid for bid, e in self._entries.items() if e.sent_at < cut]
         for bid in stale:
-            self._release(self._entries.pop(bid).receipt.group).set()
+            self.released(self._entries.pop(bid).receipt.group).set()
         return len(stale)
 
     def __contains__(self, batch_id: object) -> bool:

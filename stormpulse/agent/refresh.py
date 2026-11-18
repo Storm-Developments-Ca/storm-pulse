@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from websockets.asyncio.client import ClientConnection
 
+from stormpulse.agent import outbox
 from stormpulse.agent.integrations_runtime import (
     build_metrics_envelope,
     discard_push,
@@ -88,7 +89,7 @@ async def handle_refresh(
 ) -> None:
     """Inline refresh ceremony: collect, send result, pulse-log, push metrics on success."""
     result = await collect_refresh_result(agent, command, request_id, integ_id)
-    await ws.send(make(agent.config.agent.id, result).to_json())
+    await outbox.send(ws, make(agent.config.agent.id, result))
     logger.info(
         "Sent result for %r: success=%s, %dms",
         command,
@@ -109,7 +110,7 @@ async def handle_refresh(
     envelope = None
     try:
         envelope = await build_metrics_envelope(agent)
-        await ws.send(envelope.to_json())
+        await outbox.send(ws, envelope)
         logger.info("Sent immediate metrics push after %s", command)
     except Exception:
         if envelope is not None:
