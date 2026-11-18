@@ -24,6 +24,10 @@ with a dated deprecation banner. The control-plane half (the dual-speak
 window, its tripwire, the fallback branches deleted) is its own ADR in the
 control plane's repo.
 
+**Amendment proposed 2026-11-18 (decision 6 and Privacy), seal pending.** An
+alert event gets its own message kind and may carry the source IP of the
+request that raised it. The text it replaces is struck in place, not deleted.
+
 **Architectural Characteristics:**
 
 - Security: every envelope key is signed, `agent_id` and the request id
@@ -108,12 +112,32 @@ wire fields. Unknown, duplicate and retired acknowledgements release nothing.
 
 ### 6. One typed events channel for every source
 
-`events.batch` is the channel for every source, node-local gates included.
+`events.batch` is the channel for every source, node-local gates included,
+~~with no exception~~ with one exception, the alert event below.
 Each event carries `source`, `seq` and a shape declared per source in the
 artifact; undeclared fields are refused at the agent, not stripped at the
 consumer. Ack by `batch_id` as today, plus `events.batch.nack{reason}`. The
 command-result tunnel for gate events and its arming step retire; prose
 journal lines pinned as evidence become typed events.
+
+**The alert event (amendment 2026-11-18).** An integration may declare an
+alert: a rare event that a person must act on at once. An alert travels as its own message
+kind, `alert`, never inside `events.batch`, for two reasons:
+
+- **Latency.** `events.batch` drains on the metrics push cadence by design,
+  so an event can wait up to two intervals before it leaves. An alert is sent
+  when the agent reads it.
+- **What it may carry.** An alert may name the source IP of the request that
+  raised it. Keeping it on its own kind keeps that field off the channel every
+  other source shares.
+
+The integration declares the alert's kind and fields the way it declares an
+event source, and undeclared fields are refused at the agent. Each alert is
+acked by its id and re-sent after a reconnect until acked. One the agent
+cannot deliver is counted where the operator sees it, never dropped silently.
+
+Adding `alert` changes the contract digest, so the rollout follows decisions
+1 and 12: the control plane first, then one node at a time.
 
 ### 7. `register` is the node's full self-declaration, all required
 
@@ -206,14 +230,21 @@ until decision 1's tripwire, so a rolled-back node is served.
   hard cut; every optional field keeps its fallback branch.
 - **Flag day, or staging harness only then fleet.** No overlap code, no
   per-node rollback.
+- **Alerts on `events.batch`, flushed early** (amendment 2026-11-18). No new
+  kind and no digest move, but the shared channel would then carry an IP for
+  one source and not the others, and an early flush still queues the alert
+  behind a batch of up to 500 routine events.
 
 ## Privacy
 
 What data: agent and request ids, component names, versions and digests,
-boot ids, item ids and timestamps, S3 operation names. What purpose: a
+boot ids, item ids and timestamps, S3 operation names, and a request's source
+IP in the two places named below. What purpose: a
 control plane that knows what each node runs and speaks, and reconciles
 state it can trust. What bound: no request path, no peer name, no secret
-and no personal information rides any v2 message; undeclared event fields
+~~and no personal information~~ rides any v2 message, and the only personal
+information one carries is a request's source IP, where this section names
+it; undeclared event fields
 are refused at the source; the gate retention bound holds because events
 are acked, never parked. Who sees it: the node's operator and the control
 plane. ~~The IP on log lines is reviewed separately before the first build.~~
@@ -221,6 +252,17 @@ Reviewed 2026-10-10 (`/law25-pipeda-review`): `peer_ip` keeps its stated
 purpose and 90-day bound (privacy policy s. 3 and s. 7, `prune_logs`); the
 duplicate copy in the Caddy row's prose `message` is dropped at the source;
 the consumer reads `peer_ip` on Caddy rows (its own ADR, in its own repo).
+
+**The alert's source IP (amendment 2026-11-18), privacy-reviewed
+2026-11-18.** What data: the source IP of the request that raised
+an alert, the alert's declared kind and fields, and its time. No declared field
+may be personal information other than the source IP. No request path,
+object name or credential. What purpose: telling the node's operator where the
+request that raised the alert came from, so they can act on it. What
+bound: carried only on `alert`, never on `events.batch`; no other kind may
+declare an IP field, log lines' `peer_ip` aside; the control plane keeps it no longer than the access logs
+that carry the same request's `peer_ip`. Who sees it: the node's operator and
+the control plane.
 
 ## Never again
 
