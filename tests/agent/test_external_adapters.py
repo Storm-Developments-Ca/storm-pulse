@@ -9,11 +9,12 @@ import pytest
 
 from stormpulse.agent.external_adapters import (
     _translate_command_spec,
+    _translate_components,
     _translate_handler,
 )
 from stormpulse.commands.jobs import JobOutcome
 from stormpulse.protocol import FailureReason
-from stormpulse.sdk import SdkCommandSpec, SdkJobOutcome, SdkProgress
+from stormpulse.sdk import SdkCommandSpec, SdkComponent, SdkJobOutcome, SdkProgress
 
 
 def _authorized() -> None:
@@ -142,3 +143,16 @@ async def test_a_retry_ask_and_its_window_survive_the_translation() -> None:
     assert internal.handler is not None
     handler = internal.handler({})
     assert (await handler(_progress)).retry_after_s == 7
+
+
+def test_an_adapter_components_hook_sees_no_state_whatever_the_host_holds() -> None:
+    """The SDK types the hook ``(config, state)``; an external adapter holds no
+    state, so whatever the host passes, the adapter reads None."""
+
+    def hook(cfg: dict[str, str], state: object) -> tuple[SdkComponent, ...]:
+        return (SdkComponent(cfg["name"], repr(state), ""),)
+
+    translated = _translate_components(hook)
+    assert translated({"name": "gate"}, {"stale": "host state"}) == (
+        SdkComponent("gate", "None", ""),
+    )

@@ -63,6 +63,14 @@ import/layer talk, "Integration" for the contract that registers config, command
 and runtime surfaces.
 _Avoid_: plugin (implies a third-party runtime loader, a separate unsealed decision)
 
+**Component**:
+One versioned piece of a node that an Integration, or the agent itself, declares on
+every register: a name, a version, and a digest where it has one. The daemon an
+Integration fronts, the binary it drives, the package it ships. A control plane reads
+the list as the node's software inventory. An Integration declares its Components or
+states why it has none.
+_Avoid_: service (the older host probe list in `system_inventory.py`), package (a dpkg source package, reported on its own message)
+
 **Core Feature**:
 The other sub-type of Feature: one the kernel wires by name and every install
 carries (`logging/`, `signoff/`, `metrics.py`, `enroll.py`, `status.py`,

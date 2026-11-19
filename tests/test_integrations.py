@@ -511,6 +511,53 @@ def test_state_collector_without_wire_shape_is_a_contract_violation(
     assert about_shape() == []
 
 
+def _about_components() -> list[str]:
+    from fitness.integration_contract import check_integration_contract
+
+    return [v for v in check_integration_contract() if "components" in v]
+
+
+@pytest.mark.parametrize(
+    ("components", "reason", "refused"),
+    [
+        (None, None, "declares no components"),
+        (None, "", "declares no components"),
+        (lambda cfg, state: (), "fronts nothing", "sets both"),
+        (lambda cfg, state: (), None, None),
+        (None, "fronts nothing", None),
+    ],
+)
+def test_release_integration_declares_components_or_says_why_not(
+    isolated_registry: None, components: Any, reason: str | None, refused: str | None
+) -> None:
+    """CORE-005 decision 15: exactly one of components and a reason, named by id."""
+    assert _about_components() == []
+    register_integration(
+        replace(_desc("notional"), components=components, no_components_reason=reason)
+    )
+    found = _about_components()
+    if refused is None:
+        assert found == []
+    else:
+        assert len(found) == 1 and "'notional'" in found[0] and refused in found[0]
+
+
+def test_a_locally_loaded_adapter_with_no_components_is_never_refused(
+    isolated_registry: None,
+) -> None:
+    """The external translator builds ``in_release_catalog=False``; the build
+    must not fail on what an operator loads at runtime."""
+    register_integration(replace(_desc("notional"), in_release_catalog=False))
+    assert _about_components() == []
+
+
+def test_in_tree_integrations_split_two_declare_two_say_why() -> None:
+    by_id = {i.id: i for i in registered_integrations() if i.in_release_catalog}
+    declare = {k for k, i in by_id.items() if i.components is not None}
+    opt_out = {k for k, i in by_id.items() if i.no_components_reason}
+    assert (declare, opt_out) == ({"garage", "rclone"}, {"caddy", "zfs"})
+
+
 def test_a_declared_wire_shape_reaches_the_contract_under_its_id(
     isolated_registry: None,
 ) -> None:

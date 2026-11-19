@@ -27,6 +27,10 @@ CADDY_INTEGRATION = Integration(
     preconditions=run_preconditions,
     specs=build_caddy_specs,
     capabilities=(Capability("caddy.drop_in.v1", "caddy"),),
+    no_components_reason=(
+        "holds no state to read a version from; the host service probe "
+        "reports caddy from `caddy version`"
+    ),
     declared_config={
         "enabled": True,
         "admin_url": "http://localhost:2019",

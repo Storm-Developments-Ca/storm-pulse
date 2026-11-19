@@ -36,6 +36,10 @@ ZFS_INTEGRATION = Integration(
     collect_state=_collect_state,
     collect_state_fresh=_collect_state_fresh,
     wire_shape=zfs_wire_shape,
+    no_components_reason=(
+        "reads pool state, not a daemon it fronts; the zfs userland arrives "
+        "in the dpkg source package report"
+    ),
     declared_config={"enabled": True},
 )
 

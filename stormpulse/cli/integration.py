@@ -14,6 +14,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from stormpulse.integrations import (
+    components_undeclared,
+    components_undeclared_message,
+    registered_integrations,
+)
 from stormpulse.integrations.external import (
     doctor,
     grants,
@@ -318,6 +323,7 @@ def _doctor(
     # Scan before importing: an import as root can write __pycache__ into the tree.
     findings = doctor.doctor_packages(state_dir, args.integration_id)
     load_and_register_external(state_dir)
+    findings += _undeclared_components(args.integration_id)
     reports = resolve_all(integrations_config, run_probe=True)
     if args.integration_id is not None:
         reports = {k: v for k, v in reports.items() if k == args.integration_id}
@@ -346,6 +352,21 @@ def _doctor(
         4 if unmet or any(readiness_failed(r) for r in reports.values()) else 0
     )
     return max(p1_exit, readiness_exit)
+
+
+def _undeclared_components(integration_id: str | None) -> list[Finding]:
+    """A loaded external adapter with no components hook: a warning, never a
+    refusal, so it moves no exit code (CORE-005 decision 15)."""
+    return [
+        Finding(
+            code="no_components",
+            severity=Severity.WARNING,
+            integration_id=integ.id,
+            message=components_undeclared_message(integ.id),
+        )
+        for integ in registered_integrations()
+        if components_undeclared(integ) and integration_id in (None, integ.id)
+    ]
 
 
 def _emit_doctor(

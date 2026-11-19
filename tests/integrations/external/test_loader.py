@@ -8,6 +8,7 @@ import base64
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -46,7 +47,11 @@ def _isolate() -> object:
 
 
 def _adapter_source(
-    integration_id: str, *, raise_on_import: bool = False, unmet: str | None = None
+    integration_id: str,
+    *,
+    raise_on_import: bool = False,
+    unmet: str | None = None,
+    components: bool = True,
 ) -> str:
     if raise_on_import:
         return "raise RuntimeError('boom at import')\n"
@@ -54,6 +59,11 @@ def _adapter_source(
         f"    readiness=lambda cfg: (CapabilityStatus('{integration_id}.live.v1', "
         f"CapabilityLiveness.UNMET, reason='{unmet}'),),\n"
         if unmet is not None
+        else ""
+    )
+    hook = (
+        f"    components=lambda cfg, state: (SdkComponent('{integration_id}-daemon', '1.0.0', ''),),\n"
+        if components
         else ""
     )
     return (
@@ -75,7 +85,7 @@ def _adapter_source(
         "    parse_config=lambda section: section,\n"
         "    enabled=lambda cfg: True,\n"
         "    specs=_specs,\n"
-        f"    components=lambda cfg: (SdkComponent('{integration_id}-daemon', '1.0.0', ''),),\n"
+        f"{hook}"
         f"{readiness}"
         ")\n"
     )
@@ -110,12 +120,18 @@ def _install_and_seal(
     raise_on_import: bool = False,
     sdk_api: int | None = None,
     unmet: str | None = None,
+    components: bool = True,
 ) -> str:
     pkg = tmp_path / f"src-{integration_id}"
     (pkg / integration_id).mkdir(parents=True)
     (pkg / integration_id / "__init__.py").write_bytes(b"")
     (pkg / integration_id / "integration.py").write_text(
-        _adapter_source(integration_id, raise_on_import=raise_on_import, unmet=unmet)
+        _adapter_source(
+            integration_id,
+            raise_on_import=raise_on_import,
+            unmet=unmet,
+            components=components,
+        )
     )
 
     caps = ", ".join(f'"{c}"' for c in capabilities)
@@ -189,7 +205,7 @@ def test_loads_translates_and_registers_with_commands(tmp_path: Path) -> None:
     # The receipt the register carries: the pinned digest, nothing fenced.
     assert integ.command_gate is not None
     assert integ.command_gate({}) == (_expected_digest("advalid"), None)
-    # The SDK hook takes config alone; the host calls it with (config, state).
+    # The SDK's (config, state) hook, called as the SDK types it.
     assert integ.components is not None
     assert integ.components({}, None) == (SdkComponent("advalid-daemon", "1.0.0", ""),)
 
@@ -218,6 +234,103 @@ def test_doctor_sees_a_sealed_adapter_and_fails_on_its_unmet_capability(
     readiness = json.loads(capsys.readouterr().out)["result"]["readiness"]
     assert readiness["addoc"]["capabilities"][0]["reason"] == "no guard"
     assert code == 4
+
+
+def _doctor_json(
+    state: Path, capsys: pytest.CaptureFixture[str], integration_id: str | None
+) -> tuple[int, dict[str, Any]]:
+    import argparse
+
+    from stormpulse.cli import integration as cli_integ
+
+    args = argparse.Namespace(
+        integration_command="doctor",
+        integration_id=integration_id,
+        recover=False,
+        json=True,
+    )
+    code = cli_integ.run(
+        args,
+        state_dir=state,
+        agent_id=_AGENT,
+        integrations_config={"adbare": {}, "adhooked": {}},
+    )
+    return code, json.loads(capsys.readouterr().out)
+
+
+@pytest.mark.parametrize("integration_id", [None, "adbare"])
+def test_doctor_names_an_adapter_without_components_and_still_passes_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], integration_id: str | None
+) -> None:
+    """CORE-005 decision 15: one warning for the adapter with no hook, none for
+    the one with it; neither's readiness nor the exit code moves."""
+    private, fp = keypair()
+    state = state_dir(tmp_path)
+    approve(state, tmp_path, private)
+    _install_and_seal(
+        tmp_path, state, private, fp, integration_id="adbare", components=False
+    )
+    _install_and_seal(tmp_path, state, private, fp, integration_id="adhooked")
+
+    code, payload = _doctor_json(state, capsys, integration_id)
+    warned = [f for f in payload["findings"] if f["code"] == "no_components"]
+    assert warned == [
+        {
+            "code": "no_components",
+            "severity": "warning",
+            "integration_id": "adbare",
+            "message": "adbare declares no components; the node's software "
+            "inventory will not list what it runs",
+        }
+    ]
+    readiness = payload["result"]["readiness"]
+    assert readiness["adbare"]["state"] == "ready"
+    if integration_id is None:
+        assert readiness["adhooked"]["state"] == "ready"
+    assert code == 0
+
+
+def test_doctor_scoped_to_a_declaring_adapter_warns_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    private, fp = keypair()
+    state = state_dir(tmp_path)
+    approve(state, tmp_path, private)
+    _install_and_seal(
+        tmp_path, state, private, fp, integration_id="adbare", components=False
+    )
+    _install_and_seal(tmp_path, state, private, fp, integration_id="adhooked")
+
+    code, payload = _doctor_json(state, capsys, "adhooked")
+    assert payload["findings"] == []
+    assert payload["result"]["readiness"]["adhooked"]["state"] == "ready"
+    assert code == 0
+
+
+def test_load_logs_one_line_per_adapter_without_components(
+    caplog: pytest.LogCaptureFixture, tmp_path: Path
+) -> None:
+    private, fp = keypair()
+    state = state_dir(tmp_path)
+    approve(state, tmp_path, private)
+    _install_and_seal(
+        tmp_path, state, private, fp, integration_id="adbare", components=False
+    )
+    _install_and_seal(tmp_path, state, private, fp, integration_id="adhooked")
+
+    with caplog.at_level("WARNING", logger="stormpulse.agent.external_adapters"):
+        ids = load_and_register_external(state)
+    assert ids == {"adbare", "adhooked"}  # the bare one still loads
+    bare = _registered("adbare")
+    assert bare is not None and bare.specs is not None and "adbare_do" in bare.specs({})
+    lines = [r for r in caplog.records if "declares no components" in r.getMessage()]
+    assert [(r.levelname, r.getMessage()) for r in lines] == [
+        (
+            "WARNING",
+            "external adapter adbare declares no components; "
+            "the node's software inventory will not list what it runs",
+        )
+    ]
 
 
 def test_adapter_honest_about_sdk_two_installs_seals_and_loads(tmp_path: Path) -> None:

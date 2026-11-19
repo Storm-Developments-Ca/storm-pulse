@@ -1,14 +1,12 @@
 """Function 5: the Integration contract (CORE-005 governance): required core
-fields, first-party command contribution (decision 8), and disjoint log-enricher
-parser keys (decision 13). The runtime sibling of Fn4's static dependency fence.
+fields, first-party command contribution (decision 8), disjoint log-enricher
+parser keys (decision 13), and components or a reason for none (decision 15).
+The runtime sibling of Fn4's static dependency fence.
 
 CORE-007 amends decision 8: a command contributor is first-party OR a sealed
 external adapter holding a ``command_contributor`` grant. Only built-ins register
-at fitness time (the runtime loader does not run here), so this still asserts
-first-party for everything it can see; an external adapter's commands are gated
-at load by its grant, not by this static check, and its translated ``specs``
-builder lives in the Entry-layer translator (a ``stormpulse`` module), so it
-would satisfy the check below anyway."""
+here (the runtime loader does not run), so this asserts first-party for all it
+sees; an adapter's commands are gated at load by its grant."""
 
 from __future__ import annotations
 
@@ -21,6 +19,26 @@ from stormpulse.integrations import registered_integrations
 def _about(integ: Any, what: str) -> str:
     """One violation line, always naming the Integration it is about."""
     return f"Integration {integ.id!r}: {what}"
+
+
+def _components_violations(integ: Any) -> list[str]:
+    """CORE-005 decision 15: declare components or say why not, never both.
+    Release Integrations only: a locally loaded adapter is never refused."""
+    declares = integ.components is not None
+    opts_out = bool(integ.no_components_reason)
+    if declares and opts_out:
+        return [
+            _about(integ, "sets both components and no_components_reason; pick one")
+        ]
+    if not declares and not opts_out:
+        return [
+            _about(
+                integ,
+                "declares no components and gives no no_components_reason "
+                "(CORE-005 decision 15: declare what it runs, or say why not)",
+            )
+        ]
+    return []
 
 
 def check_integration_contract() -> list[str]:
@@ -68,6 +86,8 @@ def check_integration_contract() -> list[str]:
                     "emitted shape is declared)",
                 )
             )
+        if integ.in_release_catalog:
+            violations.extend(_components_violations(integ))
         for parser in integ.log_enrichers or {}:
             owner = enricher_owners.setdefault(parser, integ.id)
             if owner != integ.id:

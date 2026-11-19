@@ -272,6 +272,16 @@ first-party-only command fence is unchanged. Still gated behind a future
 decision: relaxing the runtime dependency allowlist for an Integration, and any
 untrusted (non-first-party) in-process loader.
 
+**Decision 15, added 2026-11-19: an Integration declares what it runs, or says why not.**
+Every in-tree Integration fills `components`, the `{name, version, digest}` list
+[CORE-011](011-wire-protocol-v2.md) decision 7 puts on every register, or sets
+`no_components_reason` to say why it has none, never both. Function 5 fails the
+build on an in-tree Integration with neither. A control plane reads the list as
+the node's software inventory, so an Integration that drives software and says
+nothing leaves that software unseen. An external adapter that declares none still
+loads: `stormpulse integration doctor` and the agent log name it, because a
+missing inventory line must never take a node's commands away.
+
 ## Change log
 
 - 2026-06-18: Accepted (decisions 1-8).
@@ -299,3 +309,4 @@ as the reference Integration).
   `stormpulse investigate deploy` (CORE-009 decision 10). Data, not commands, so
   `command_specs_digest` is unmoved and decision 8's first-party command fence is
   untouched.
+- 2026-11-19: decision 15 added, checked by Function 5 from the same commit.

@@ -18,6 +18,8 @@ from stormpulse.config import CommandSpec, ConfigError, ParamDef
 from stormpulse.events import EventSource
 from stormpulse.integrations import (
     Integration,
+    components_undeclared,
+    components_undeclared_message,
     register_integration,
     registered_integrations,
 )
@@ -51,8 +53,14 @@ def load_and_register_external(state_dir: Path) -> frozenset[str]:
             )
             continue
         try:
-            register_integration(_translate(sdk, adapter.grant, state_dir))
+            integ = _translate(sdk, adapter.grant, state_dir)
+            register_integration(integ)
             registered.add(sdk.id)
+            if components_undeclared(integ):
+                # Named, never refused: it loads as before.
+                logger.warning(
+                    "external adapter %s", components_undeclared_message(sdk.id)
+                )
         except Exception as exc:  # noqa: BLE001 - one bad adapter must never crash the agent
             logger.warning(
                 "external adapter %r failed to register (soft-disabled): %s",
@@ -168,10 +176,10 @@ def _event_source(sdk_source: SdkEventSource | None) -> EventSource | None:
 
 
 def _translate_components(sdk_components: Any) -> Any:
-    """An external adapter holds no state, so its hook sees the config alone."""
+    """The SDK's ``(config, state)`` hook; an external adapter holds no state, so None."""
 
     def components(config: Any, _state: Any) -> tuple[Any, ...]:
-        return tuple(sdk_components(config))
+        return tuple(sdk_components(config, None))
 
     return components
 

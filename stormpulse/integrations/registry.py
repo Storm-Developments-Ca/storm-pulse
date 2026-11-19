@@ -163,6 +163,9 @@ class Integration:
     # Optional components hook: what this Integration fronts, versioned, on
     # every register. An external adapter holds no state; its hook ignores it.
     components: Components | None = None
+    # Why an in-tree Integration declares no components; exactly one of this and
+    # ``components`` is set (Function 5, CORE-005 decision 15).
+    no_components_reason: str | None = None
     # Set only by the external translator, where a sealed grant gates ``specs``.
     # In-tree commands have no gate: bootstrap digests ``specs`` itself.
     command_gate: CommandGate | None = None
@@ -208,6 +211,20 @@ def integration_command_specs(
     if integ.collect_state is not None:
         specs[f"{integ.id}_refresh"] = refresh_spec(integ.id)
     return specs
+
+
+def components_undeclared(integration: Integration) -> bool:
+    """A locally loaded adapter with no components hook: named, never refused
+    (CORE-005 decision 15). In-tree ones answer to Function 5 instead."""
+    return not integration.in_release_catalog and integration.components is None
+
+
+def components_undeclared_message(integration_id: str) -> str:
+    """The one wording every surface uses to name such an adapter."""
+    return (
+        f"{integration_id} declares no components; "
+        "the node's software inventory will not list what it runs"
+    )
 
 
 _integrations: list[Integration] = []
