@@ -309,4 +309,4 @@ as the reference Integration).
   `stormpulse investigate deploy` (CORE-009 decision 10). Data, not commands, so
   `command_specs_digest` is unmoved and decision 8's first-party command fence is
   untouched.
-- 2026-11-19: decision 15 added, checked by Function 5 from the same commit.
+- 2026-11-19: decision 15 added and sealed in `993991d`, which adds the Function 5 check.
