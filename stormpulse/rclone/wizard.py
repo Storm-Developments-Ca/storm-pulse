@@ -29,7 +29,7 @@ _TRUTHY = {"yes", "y", "true", "1"}
 
 
 class RcloneWizard:
-    """Configure the box as a backup Runner: detect rclone, claim ``[rclone]``,
+    """Configure the box as an rclone Runner: detect rclone, claim ``[rclone]``,
     restart. An ``IntegrationWizard`` (structural)."""
 
     def questions(self, context: InitContext) -> list[Question]:
@@ -44,13 +44,16 @@ class RcloneWizard:
             Question(
                 key="as_runner",
                 kind=QuestionKind.CONFIRM,
-                prompt="Configure this box as a backup Runner?",
+                prompt="Configure this box as an rclone Runner?",
             ),
         ]
 
     def inspect(self, answers: Answers, context: InitContext) -> list[Finding]:
         findings: list[Finding] = []
-        if answers.get("as_runner") is not None and answers["as_runner"].value.lower() not in _TRUTHY:
+        if (
+            answers.get("as_runner") is not None
+            and answers["as_runner"].value.lower() not in _TRUTHY
+        ):
             findings.append(Finding(Severity.REFUSAL, "Runner setup declined."))
             return findings
         binary_path = answers["binary_path"].value
@@ -84,7 +87,7 @@ class RcloneWizard:
                 ),
                 RestartOrReload("stormpulse"),
             ),
-            summary="Configure this box as a backup Runner (rclone)",
+            summary="Configure this box as an rclone Runner",
         )
 
 

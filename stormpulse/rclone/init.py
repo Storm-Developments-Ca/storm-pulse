@@ -133,12 +133,12 @@ def run_rclone_init(
 
     print(f"\nrclone detected at {binary_path}\n", file=sys.stderr)
     print(
-        "  This configures the box as a backup Runner: it will accept and "
-        "run\n  migration and backup jobs. Configure this only on a "
-        "dedicated Runner,\n  not on a storage node.\n",
+        "  This configures the box as an rclone Runner: it will accept and "
+        "run\n  migration jobs (estimate, migrate, restore test). Configure "
+        "this\n  only on a dedicated Runner, not on a storage node.\n",
         file=sys.stderr,
     )
-    if not prompt_confirm("Configure this box as a backup Runner?"):
+    if not prompt_confirm("Configure this box as an rclone Runner?"):
         print("Aborted.", file=sys.stderr)
         return
 

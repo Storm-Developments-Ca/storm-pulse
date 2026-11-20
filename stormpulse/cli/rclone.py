@@ -66,7 +66,7 @@ def add_rclone_subparser(subparsers: argparse._SubParsersAction) -> None:  # typ
     """Add the ``rclone`` subcommand group with nested subcommands."""
     rclone_parser = subparsers.add_parser(
         "rclone",
-        help="rclone migration/backup Runner integration",
+        help="rclone Runner integration (migration jobs)",
     )
     rclone_parser.set_defaults(
         func=lambda _args: rclone_parser.exit(1, rclone_parser.format_help())
@@ -76,7 +76,7 @@ def add_rclone_subparser(subparsers: argparse._SubParsersAction) -> None:  # typ
     # --- rclone init ---
     init_parser = rclone_sub.add_parser(
         "init",
-        help="detect rclone and configure this box as a backup Runner",
+        help="detect rclone and configure this box as an rclone Runner",
     )
     init_parser.add_argument(
         "--config",
