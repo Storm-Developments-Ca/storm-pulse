@@ -1,31 +1,23 @@
 """Tests for stormpulse.garage.jobs.walk_bucket_stats.run_walk_bucket_stats.
 
-Drives the handler with a fake S3 client. Covers:
-
-- auth_failed   (HeadBucket raises S3AuthError)
-- os_error      (List raises non-auth S3Error)
-- empty prefix  (List returns no objects)
-- exhausted     (single page, list contents counted + summed)
-- paginated     (multi-page walk via continuation token)
-- truncated     (max_objects cap hit mid-walk; truncated=True)
-- prefix passed (the prefix arg reaches the S3 client)
-
-Plus the factory branch via make_walk_bucket_stats_handler.
+Fake S3 client covering auth_failed (HeadBucket), os_error (List), empty
+prefix, single page, pagination, the ``max_objects`` truncation, prefix
+pass-through, and the make_walk_bucket_stats_handler factory.
 """
 
 from __future__ import annotations
 
 import pytest
 
+from stormpulse.garage.jobs.walk_bucket_stats import (
+    make_walk_bucket_stats_handler,
+    run_walk_bucket_stats,
+)
 from stormpulse.garage.s3 import (
     ListResult,
     S3AuthError,
     S3Error,
     S3ObjectEntry,
-)
-from stormpulse.garage.jobs.walk_bucket_stats import (
-    make_walk_bucket_stats_handler,
-    run_walk_bucket_stats,
 )
 
 

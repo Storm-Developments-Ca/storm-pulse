@@ -1,27 +1,18 @@
 """`stormpulse investigate deploy --init`: propose a subject from a unit file.
 
-CORE-009 decision 11. Composed here, in the Entry layer, and not in the wizard
-package, because it joins two Framework siblings that `.importlinter` forbids
-from importing each other: `init` owns the operator-installed-unit listing and
-`wizard` owns the derivation and the TOML write. `cli` sits above both, so the
-join costs no duplicate systemd parser and bends no layer.
-
-The investigation itself stays one-shot and non-interactive (`CONTEXT.md` seals
-that, and explicitly avoids "wizard"). This is config authoring, which is a
-different job that happens before a run, so nothing here runs a probe.
-
-Why derive rather than ask: the operator typing an install path from memory is
-what produced three disagreeing measurements of one box on 2026-09-07. A unit
-file already states where its thing lives, in the operator's own reviewed words.
+CORE-009 decision 11. Lives in the Entry layer because it joins `init` (unit
+listing) and `wizard` (derivation, TOML write), siblings that may not import
+each other. Config authoring only, never a probe. Derived, not asked: a path
+typed from memory is wrong more often than the unit file that states it.
 """
 
 from __future__ import annotations
 
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
-import tomllib
 from stormpulse.init.journald_logs import detect_candidate_units
 from stormpulse.init.prompts import prompt, prompt_confirm
 from stormpulse.wizard.deploy_subject import (
@@ -31,10 +22,8 @@ from stormpulse.wizard.deploy_subject import (
 )
 from stormpulse.wizard.toml_edit import claim_section
 
-# The roots a proposal may search. Deliberately a constant and not a question:
-# widening what a node may look at is a decision with a blast radius (CORE-009
-# decision 4), and it belongs in a reviewed default the operator edits by hand,
-# never in a prompt answered quickly while doing something else.
+# A constant, not a prompt: widening what a node may look at has a blast
+# radius (CORE-009 decision 4), so it is a reviewed default edited by hand.
 DEFAULT_SEARCH_ROOTS = ("/home/storm", "/opt/storm", "/srv")
 
 _SHOW_TIMEOUT_SECONDS = 10
@@ -44,9 +33,17 @@ def _show_unit(unit: str) -> dict[str, str]:
     """`systemctl show` for one unit, as a property mapping. Empty on failure."""
     try:
         result = subprocess.run(  # noqa: S603 - fixed argv, unit from a local listing
-            ["systemctl", "show", unit, "--no-pager",
-             f"--property={','.join(UNIT_PROPERTIES)}"],
-            capture_output=True, text=True, timeout=_SHOW_TIMEOUT_SECONDS, check=False,
+            [
+                "systemctl",
+                "show",
+                unit,
+                "--no-pager",
+                f"--property={','.join(UNIT_PROPERTIES)}",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=_SHOW_TIMEOUT_SECONDS,
+            check=False,
         )
     except (OSError, subprocess.SubprocessError):
         return {}
@@ -65,7 +62,8 @@ def candidate_units(config_path: Path) -> list[str]:
     would offer; the deploy-specific filter is applied here.
     """
     return [
-        unit for unit in detect_candidate_units(set())
+        unit
+        for unit in detect_candidate_units(set())
         if unit.rsplit(".", 1)[0] not in existing_subjects(config_path)
     ]
 
@@ -155,8 +153,7 @@ def run_init(config_path: Path) -> int:
 
     claim_section(config_path, section, content)
     print(
-        f"Wrote [{section}] to {config_path}.\n"
-        f"Run: stormpulse investigate deploy",
+        f"Wrote [{section}] to {config_path}.\nRun: stormpulse investigate deploy",
         file=sys.stderr,
     )
     return 0

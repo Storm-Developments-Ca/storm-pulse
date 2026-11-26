@@ -1,12 +1,7 @@
 """SigV4 signing tests for stormpulse.garage.s3.
 
-The end-to-end test uses AWS's published "get-vanilla" test vector from
-the AWS SigV4 test suite. The vector has known-correct values for the
-canonical request, string to sign, derived signing key, and final
-signature - if any step in our implementation drifts, the comparison
-fails at the offending step.
-
-Reference: AWS Signature Version 4 test suite "get-vanilla" task
+Uses AWS's published "get-vanilla" vector, which fixes the canonical request,
+string to sign, signing key and signature, so drift fails at the offending step
 (https://docs.aws.amazon.com/general/latest/gr/signature-v4-test-suite.html).
 """
 

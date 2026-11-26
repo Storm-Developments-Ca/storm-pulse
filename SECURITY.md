@@ -27,8 +27,8 @@ defend against, is on the
 wiki page.
 
 - [Layer 1, Network](https://git.stormdevelopments.ca/official-public/storm-pulse/wiki/Security-Architecture#layer-1-network):
-  no inbound ports. The agent makes every connection outbound; Storm never
-  reaches in.
+  no inbound ports. The agent makes every connection outbound; the control
+  plane never reaches in.
 - [Layer 2, Transport](https://git.stormdevelopments.ca/official-public/storm-pulse/wiki/Security-Architecture#layer-2-transport):
   mutual TLS with a per-agent client certificate from a private CA. Caddy
   terminates mTLS in front of Django.

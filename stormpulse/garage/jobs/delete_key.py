@@ -1,23 +1,10 @@
-"""Handler for ``garage_delete_key``.
+"""Handler for ``garage_delete_key`` via the admin HTTP API.
 
-Deletes an access key via the admin HTTP API and reports a
-*structured, confirmed* outcome. The earlier CLI approach
-(``garage key delete --yes``) could not distinguish an already-gone exit from
-a transient error; this handler does.
-
-The credential-kill tombstone sweep needs exactly one
-unambiguous signal: "this key is positively gone from Garage." Two results
-satisfy that and are reported as success:
-
-  - ``deleted``        - DeleteKey returned 2xx; the key existed and is gone.
-  - ``already_absent`` - DeleteKey returned a positive 404 / NoSuchKey; the
-                         key was already gone. Idempotent, still success.
-
-Anything else (transport error, 5xx, auth failure) is a transient failure:
-``success=False``, so the sweep leaves the tombstone open and retries next
-tick rather than certifying a still-live key as dead.
-
-One admin call, no rollback (DeleteKey is the single mutation).
+The tombstone sweep needs one signal: "this key is positively gone". Success
+is ``deleted`` (2xx) or ``already_absent`` (positive 404 / NoSuchKey).
+Anything else (transport, 5xx, auth) is ``success=False``, so the sweep
+retries rather than certifying a live key dead. The old CLI path could not
+tell already-gone from transient. One call, no rollback.
 """
 
 from __future__ import annotations

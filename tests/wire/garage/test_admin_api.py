@@ -1,13 +1,8 @@
-"""The admin API against a real Garage. The version-compat surface.
+"""The admin API against a real Garage: the version-compat surface.
 
-Every fake in ``tests/garage/`` asserts that the agent SENDS the right thing.
-Only this file asserts that Garage ANSWERS the way the agent parses. That is
-the whole class of breakage a Garage upgrade causes, and the whole reason a
-version bump currently requires a real deploy to trust.
-
-Each test names the field, code, or semantic the agent depends on, so a
-failure reads as "Garage changed X" rather than "something broke".
-
+Fakes in ``tests/garage/`` assert what the agent SENDS; only this asserts
+Garage ANSWERS the way the agent parses, the breakage a Garage upgrade causes.
+Each test names the field, code or semantic it depends on.
 Run: ``make garage-up && make test-garage-wire``
 """
 
@@ -28,18 +23,13 @@ from tests.wire.garage.conftest import (
     unique_alias,
 )
 
-# ---------------------------------------------------------------------------
-# Identity: the 64/16 bucket-id rule
-#
-# Storm stores a 16-char bucket id; Garage's admin API takes the full 64-char
-# id on every mutating endpoint and resolves prefixes only via ?search=. This
-# was discovered empirically against a live cluster and nothing in the default
-# suite pins it against a real server.
-# ---------------------------------------------------------------------------
+# ---- Identity: the 64/16 bucket-id rule ------------------------------------
+# The control plane stores a 16-char id; mutating admin endpoints take the full id
+# and resolve prefixes only via ?search=.
 
 
 def test_create_bucket_returns_a_full_64_char_id(wire: WireEnv) -> None:
-    """CreateBucket's ``id`` is the 64-hex full id Storm truncates to 16.
+    """CreateBucket's ``id`` is the 64-hex full id the control plane truncates to 16.
 
     If Garage ever shortens this, every provisioned bucket gets a wrong
     ``garage_bucket_id`` in the control plane and the truth path breaks.
@@ -194,8 +184,8 @@ def _poll_bucket_info(
 def test_create_key_returns_gk_id_and_one_time_secret(wire: WireEnv) -> None:
     """``accessKeyId`` is ``GK`` + 24 hex; ``secretAccessKey`` is 64 hex.
 
-    Storm hands both to the customer once. A shape change here ships a broken
-    credential to a real person.
+    The control plane hands both to the key's owner once. A shape change here
+    ships a broken credential to a real person.
     """
     data, err = admin_api.create_key(**wire.admin_kwargs, name=unique_alias("k"))
     assert err == "", err
@@ -280,8 +270,12 @@ def test_allow_and_deny_bucket_key_round_trip(
     key_id = data["accessKeyId"]
     try:
         ok, err = admin_api.allow_bucket_key(
-            **wire.admin_kwargs, bucket_ref=bucket.id, access_key_id=key_id,
-            read=True, write=True, owner=False,
+            **wire.admin_kwargs,
+            bucket_ref=bucket.id,
+            access_key_id=key_id,
+            read=True,
+            write=True,
+            owner=False,
         )
         assert ok, err
         info, err = admin_api.get_bucket_info(**wire.admin_kwargs, bucket_ref=bucket.id)
@@ -293,18 +287,19 @@ def test_allow_and_deny_bucket_key_round_trip(
         assert granted.get("owner") is False, pretty(info)
 
         ok, err = admin_api.deny_bucket_key(
-            **wire.admin_kwargs, bucket_ref=bucket.id, access_key_id=key_id,
-            read=True, write=True, owner=True,
+            **wire.admin_kwargs,
+            bucket_ref=bucket.id,
+            access_key_id=key_id,
+            read=True,
+            write=True,
+            owner=True,
         )
         assert ok, err
         info, err = admin_api.get_bucket_info(**wire.admin_kwargs, bucket_ref=bucket.id)
         assert err == "", err
         assert info is not None
-        # A fully-revoked key DISAPPEARS from the bucket's key list; Garage
-        # does not list it with all-false permissions. Attribution therefore
-        # reads a revoked grant as absence, which is what the walk's
-        # bucket-to-key mapping assumes. A future Garage that started listing
-        # zeroed entries would make every revoked key look like a live grant.
+        # A fully-revoked key DISAPPEARS from the key list (no all-false entry);
+        # attribution reads absence as revoked. Zeroed entries would look live.
         assert all(
             entry.get("accessKeyId") != key_id for entry in info.get("keys", [])
         ), pretty(info)
@@ -330,8 +325,10 @@ def test_local_alias_add_and_remove(wire: WireEnv, bucket: WireBucket) -> None:
     """
     alias = unique_alias("local")
     ok, err = admin_api.add_bucket_alias_local(
-        **wire.admin_kwargs, bucket_ref=bucket.id,
-        access_key_id=wire.access_key, local_alias=alias,
+        **wire.admin_kwargs,
+        bucket_ref=bucket.id,
+        access_key_id=wire.access_key,
+        local_alias=alias,
     )
     assert ok, err
     info, err = admin_api.get_bucket_info(**wire.admin_kwargs, bucket_ref=bucket.id)
@@ -342,8 +339,10 @@ def test_local_alias_add_and_remove(wire: WireEnv, bucket: WireBucket) -> None:
     )
 
     ok, err = admin_api.remove_bucket_alias_local(
-        **wire.admin_kwargs, bucket_ref=bucket.id,
-        access_key_id=wire.access_key, local_alias=alias,
+        **wire.admin_kwargs,
+        bucket_ref=bucket.id,
+        access_key_id=wire.access_key,
+        local_alias=alias,
     )
     assert ok, err
 
@@ -362,7 +361,7 @@ def test_delete_bucket_refuses_a_non_empty_bucket(
     agent's own drain-then-delete ordering broke, Garage would refuse. If a
     future Garage ever deletes silently, that net is gone and the agent must
     grow its own precondition. Learning that from a test beats learning it
-    from a customer.
+    from a tenant.
     """
     put_object(wire, bucket.name, "keepme.bin", b"z" * 512)
     _poll_bucket_info(wire, bucket.id, want_objects=1)
@@ -379,9 +378,7 @@ def test_delete_missing_bucket_is_classified_as_not_found(wire: WireEnv) -> None
     turns idempotent deletes into hard failures and strands the tombstone
     sweep. This is the single most upgrade-fragile line in the module.
     """
-    ok, err = admin_api.delete_bucket(
-        **wire.admin_kwargs, bucket_ref="0" * 64
-    )
+    ok, err = admin_api.delete_bucket(**wire.admin_kwargs, bucket_ref="0" * 64)
     assert not ok
     assert admin_api.is_not_found(err), (
         f"is_not_found() did not recognise Garage's missing-bucket error: {err!r}"
@@ -390,9 +387,7 @@ def test_delete_missing_bucket_is_classified_as_not_found(wire: WireEnv) -> None
 
 def test_delete_missing_key_is_classified_as_not_found(wire: WireEnv) -> None:
     """Same contract on the key side, used by the credential-kill sweep."""
-    ok, err = admin_api.delete_key(
-        **wire.admin_kwargs, access_key_id="GK" + "0" * 24
-    )
+    ok, err = admin_api.delete_key(**wire.admin_kwargs, access_key_id="GK" + "0" * 24)
     assert not ok
     assert admin_api.is_not_found(err), (
         f"is_not_found() did not recognise Garage's missing-key error: {err!r}"
@@ -485,8 +480,6 @@ def test_a_wrong_admin_token_is_rejected_and_reported(wire: WireEnv) -> None:
 @pytest.mark.parametrize("path_token", ["", "   "])
 def test_an_empty_admin_token_is_rejected(wire: WireEnv, path_token: str) -> None:
     """An unset token never reads as anonymous access."""
-    data, err = admin_api.list_buckets(
-        admin_url=wire.admin_url, admin_token=path_token
-    )
+    data, err = admin_api.list_buckets(admin_url=wire.admin_url, admin_token=path_token)
     assert data is None
     assert err

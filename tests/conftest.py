@@ -30,18 +30,10 @@ def _cli_gate_open(monkeypatch: pytest.MonkeyPatch) -> None:
 def _fresh_garage_state_reader(monkeypatch: pytest.MonkeyPatch) -> None:
     """Give each test a fresh process-global garage state reader.
 
-    The reader is a process-lifetime singleton by design: its topology cache
-    must survive a websocket reconnect (same cluster), so a per-connection
-    reader would re-read topology on every reconnect, burning admin calls during
-    a reconnect storm. Process-lifetime data, modelled as a process-global.
-
-    That makes it shared mutable state across tests. Any test that exercises the
-    REAL ``collect`` through the global would otherwise inherit another test's
-    call counter and cached topology, producing order-dependent failures. This
-    swaps in a fresh instance per test (auto-reverted by monkeypatch), so
-    isolation holds structurally - for tests in any directory, not just
-    ``tests/garage/`` - rather than by the accident of tests happening to patch
-    ``GarageStateReader.collect``.
+    The reader is a process-global so its topology cache survives reconnects.
+    Shared across tests, it would leak call counters and cached topology into
+    any test using the real ``collect``; a fresh instance per test keeps
+    isolation structural.
     """
     monkeypatch.setattr(garage_integration, "_state_reader", GarageStateReader())
 
@@ -65,18 +57,10 @@ def _fresh_event_buffer(monkeypatch: pytest.MonkeyPatch) -> None:
 def _garage_preconditions_pass_in_tests() -> Generator[None, None, None]:
     """Default Garage preconditions to PASS in every test.
 
-    The bootstrap path runs substrate + version +
-    auth checks before merging the garage command set. Those checks
-    shell out to ``findmnt`` and ``docker``; they fail closed in the
-    test environment, which would silently drop the garage command set
-    from every Agent constructed in a test.
-
-    Tests that explicitly want to exercise the precondition-failed
-    path patch ``stormpulse.garage.integration.run_preconditions``
-    themselves with a non-None return value. The garage Integration's
-    precondition wrapper resolves this name at call time (CORE-005), so
-    patching it here reaches the bootstrap path without touching the real
-    orchestrator that ``preconditions``' own tests call.
+    The real checks shell out to ``findmnt`` and ``docker`` and fail closed
+    here, silently dropping the garage commands from every test Agent. Tests of
+    the failed path patch ``run_preconditions`` themselves; it is resolved at
+    call time (CORE-005).
     """
     with patch.object(
         garage_integration,

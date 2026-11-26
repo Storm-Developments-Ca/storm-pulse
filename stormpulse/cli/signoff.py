@@ -149,7 +149,7 @@ def _interactive_confirm(hostname: str) -> str:
     print(
         f"\n{red}⚠  Unsealing re-opens dashboard verify-block dispatch.{reset}\n"
         f"\n"
-        f"  This command will allow the Storm Developments dashboard to\n"
+        f"  This command will allow the dashboard to\n"
         f"  dispatch arbitrary HMAC-signed shell against this host until\n"
         f"  you reseal.\n"
         f"\n"

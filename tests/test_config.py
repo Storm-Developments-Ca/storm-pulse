@@ -71,7 +71,7 @@ def write_config(tmp_path: Path) -> Callable[[str], Path]:
 def test_load_example_config() -> None:
     config = load_config(EXAMPLE_CONFIG)
     assert config.agent.id == "vps-toronto-01"
-    assert config.dashboard.url == "wss://pulse.stormdevelopments.ca/ws/pulse/"
+    assert config.dashboard.url == "wss://pulse.example.com/ws/pulse/"
     assert config.dashboard.reconnect_min_seconds == 3.0
     assert config.dashboard.reconnect_max_seconds == 60.0
     assert config.dashboard.heartbeat_interval_seconds == 30.0
@@ -369,10 +369,8 @@ timeout = 5
 def test_custom_command_long_running_rejected(
     write_config: Callable[[str], Path],
 ) -> None:
-    # Config-defined commands are subprocess-only: a job command's handler can
-    # only be contributed by an integration, so 'long_running' in config is
-    # refused at load rather than silently producing a command that fails at
-    # dispatch (no handler).
+    # Config commands are subprocess-only: only an integration supplies a job
+    # handler, so 'long_running' is refused at load, not failed at dispatch.
     toml = (
         MINIMAL_VALID
         + """
@@ -905,15 +903,14 @@ def test_log_groups_parsed(write_config: Callable[[str], Path]) -> None:
     assert g.max_lines_per_batch == 200
 
 
-# A malformed individual log group is SKIPPED with a warning, not fatal
-# (degrade-don't-crash, 2026-06-06). The valid groups still load; the bad one is
-# dropped and its reason is logged. Only `log_groups` not being an array is fatal
-# (see test_log_groups_must_be_array). Each test below asserts the bad group did
-# not load AND that the specific validation reason was warned.
+# A malformed log group is skipped with a warning while the rest load; only a
+# non-array `log_groups` is fatal. Each test asserts the group did not load
+# AND its specific reason was warned.
 
 
 def test_log_groups_duplicate_name_skipped(
-    write_config: Callable[[str], Path], caplog: pytest.LogCaptureFixture,
+    write_config: Callable[[str], Path],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.WARNING)
     toml = MINIMAL_VALID + _VALID_LOG_GROUP + _VALID_LOG_GROUP
@@ -923,7 +920,8 @@ def test_log_groups_duplicate_name_skipped(
 
 
 def test_log_groups_invalid_name_skipped(
-    write_config: Callable[[str], Path], caplog: pytest.LogCaptureFixture,
+    write_config: Callable[[str], Path],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.WARNING)
     toml = (
@@ -945,7 +943,8 @@ max_lines_per_batch = 200
 
 
 def test_log_groups_non_file_source_type_skipped(
-    write_config: Callable[[str], Path], caplog: pytest.LogCaptureFixture,
+    write_config: Callable[[str], Path],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.WARNING)
     toml = (
@@ -967,7 +966,8 @@ max_lines_per_batch = 200
 
 
 def test_log_groups_relative_path_skipped(
-    write_config: Callable[[str], Path], caplog: pytest.LogCaptureFixture,
+    write_config: Callable[[str], Path],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.WARNING)
     toml = (
@@ -989,7 +989,8 @@ max_lines_per_batch = 200
 
 
 def test_log_groups_file_source_missing_source_path_skipped(
-    write_config: Callable[[str], Path], caplog: pytest.LogCaptureFixture,
+    write_config: Callable[[str], Path],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The 2026-06-06 incident: the caddy log offer wrote `path` instead of
     `source_path`. A file group missing `source_path` must skip (warned), not
@@ -1014,7 +1015,8 @@ max_lines_per_batch = 200
 
 
 def test_log_groups_unknown_parser_skipped(
-    write_config: Callable[[str], Path], caplog: pytest.LogCaptureFixture,
+    write_config: Callable[[str], Path],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.WARNING)
     toml = (
@@ -1036,7 +1038,8 @@ max_lines_per_batch = 200
 
 
 def test_log_groups_one_bad_one_good_keeps_good(
-    write_config: Callable[[str], Path], caplog: pytest.LogCaptureFixture,
+    write_config: Callable[[str], Path],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A bad group does not take the valid ones down with it."""
     caplog.set_level(logging.WARNING)
@@ -1055,7 +1058,8 @@ max_lines_per_batch = 200
 
 
 def test_log_groups_interval_too_low_skipped(
-    write_config: Callable[[str], Path], caplog: pytest.LogCaptureFixture,
+    write_config: Callable[[str], Path],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.WARNING)
     toml = (
@@ -1100,7 +1104,8 @@ max_lines_per_batch = 200
 
 
 def test_log_groups_batch_too_large_skipped(
-    write_config: Callable[[str], Path], caplog: pytest.LogCaptureFixture,
+    write_config: Callable[[str], Path],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.WARNING)
     toml = (
@@ -1122,7 +1127,8 @@ max_lines_per_batch = 500
 
 
 def test_log_groups_stale_retention_days_warns_not_fails(
-    write_config: Callable[[str], Path], caplog: pytest.LogCaptureFixture,
+    write_config: Callable[[str], Path],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The removed dead knob is tolerated in deployed configs: warn, parse on."""
     caplog.set_level(logging.WARNING)
@@ -1174,13 +1180,15 @@ def test_garage_section_parses(write_config: Callable[[str], Path]) -> None:
 
 
 def test_garage_admin_token_file_is_read_and_stripped(
-    write_config: Callable[[str], Path], tmp_path: Path,
+    write_config: Callable[[str], Path],
+    tmp_path: Path,
 ) -> None:
     tok = tmp_path / "admin_token"
     tok.write_text("s3cr3t\n")
-    toml = MINIMAL_VALID + _VALID_GARAGE + (
-        'admin_url = "http://127.0.0.1:3903"\n'
-        f'admin_token_file = "{tok}"\n'
+    toml = (
+        MINIMAL_VALID
+        + _VALID_GARAGE
+        + (f'admin_url = "http://127.0.0.1:3903"\nadmin_token_file = "{tok}"\n')
     )
     gc = _parse_garage(write_config, toml)
     assert gc.admin_url == "http://127.0.0.1:3903"
@@ -1188,24 +1196,27 @@ def test_garage_admin_token_file_is_read_and_stripped(
 
 
 def test_garage_admin_inline_token(write_config: Callable[[str], Path]) -> None:
-    toml = MINIMAL_VALID + _VALID_GARAGE + (
-        'admin_url = "http://127.0.0.1:3903"\n'
-        'admin_token = "inline-tok"\n'
+    toml = (
+        MINIMAL_VALID
+        + _VALID_GARAGE
+        + ('admin_url = "http://127.0.0.1:3903"\nadmin_token = "inline-tok"\n')
     )
     gc = _parse_garage(write_config, toml)
     assert gc.admin_token == "inline-tok"
 
 
 def test_garage_unreadable_admin_token_file_degrades_not_crashes(
-    write_config: Callable[[str], Path], tmp_path: Path,
+    write_config: Callable[[str], Path],
+    tmp_path: Path,
 ) -> None:
     # REGRESSION: an unreadable admin_token_file used to raise ConfigError, which
     # crash-looped the whole agent. It must degrade to the admin API disabled
     # (admin_token = "") and leave the rest of the config intact.
     missing = tmp_path / "nope" / "admin_token"
-    toml = MINIMAL_VALID + _VALID_GARAGE + (
-        'admin_url = "http://127.0.0.1:3903"\n'
-        f'admin_token_file = "{missing}"\n'
+    toml = (
+        MINIMAL_VALID
+        + _VALID_GARAGE
+        + (f'admin_url = "http://127.0.0.1:3903"\nadmin_token_file = "{missing}"\n')
     )
     gc = _parse_garage(write_config, toml)  # must NOT raise
     assert gc.admin_url == "http://127.0.0.1:3903"
@@ -1260,10 +1271,8 @@ def test_garage_docker_binary_must_be_absolute(
 def test_garage_legacy_state_push_interval_ignored(
     write_config: Callable[[str], Path],
 ) -> None:
-    # The state_push_interval_seconds knob was removed (the state read no longer
-    # has a tunable interval). A deployed TOML still carrying it - any value, even
-    # a once-invalid one - must update cleanly, so the key is ignored, not
-    # rejected: parse succeeds and the config carries no such field.
+    # state_push_interval_seconds was removed. A TOML still carrying it, any
+    # value, must update cleanly: the key is ignored, not rejected.
     toml = MINIMAL_VALID + _VALID_GARAGE + "state_push_interval_seconds = 0\n"
     gc = _parse_garage(write_config, toml)
     assert gc.enabled is True
@@ -1282,7 +1291,8 @@ def test_log_groups_must_be_array(write_config: Callable[[str], Path]) -> None:
 
 
 def test_log_groups_filter_contains_must_be_string_skipped(
-    write_config: Callable[[str], Path], caplog: pytest.LogCaptureFixture,
+    write_config: Callable[[str], Path],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.WARNING)
     toml = (
@@ -1413,7 +1423,8 @@ max_lines_per_batch = 200
 
 
 def test_log_groups_journald_without_a_unit_skipped(
-    write_config: Callable[[str], Path], caplog: pytest.LogCaptureFixture,
+    write_config: Callable[[str], Path],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.WARNING)
     toml = (
@@ -1434,7 +1445,8 @@ max_lines_per_batch = 200
 
 
 def test_log_groups_journald_unit_with_whitespace_skipped(
-    write_config: Callable[[str], Path], caplog: pytest.LogCaptureFixture,
+    write_config: Callable[[str], Path],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A unit name is passed to journalctl as one argv element. Whitespace in
     it means the operator meant something the agent cannot honour, so refuse

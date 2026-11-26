@@ -1,18 +1,10 @@
-"""Handler for ``garage_provision_account_key``.
+"""Handler for ``garage_provision_account_key``: one admin-API ``CreateKey``.
 
-Mints a account key: one ``CreateKey`` with the key-level
-``allow_create_bucket`` capability set, so the customer's own S3 tooling
-(aws cli, terraform, rclone) can create, own, use, and delete buckets over
-the public S3 endpoint. The one-time secret rides back in the JobOutcome and
-is never logged or stored (ADR buckets/002).
-
-One forward step, no rollback: a failed ``CreateKey`` leaves nothing behind,
-and a successful one is the whole job. Unlike the per-bucket key handlers,
-this touches no bucket and grants no per-bucket permission - an account key
-owns no bucket until the customer creates one over S3, at which point Garage
-grants it ALL_PERMISSIONS on what it made (the lifecycle the single flag buys).
-
-All Garage interaction is the admin HTTP API, never the CLI.
+Sets the key-level ``allow_create_bucket`` flag so the account's own S3
+tooling can create, own and delete buckets; Garage grants ALL_PERMISSIONS on
+what it creates. Touches no bucket. The one-time secret rides back in the
+JobOutcome, never logged or stored. No rollback: a failed
+CreateKey leaves nothing behind.
 """
 
 from __future__ import annotations

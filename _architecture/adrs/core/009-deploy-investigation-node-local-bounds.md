@@ -5,7 +5,7 @@ adr:
   status: "Accepted"
   date: "2026-09-07"
   authors:
-    - "Mathew Storm (maintainer, decisions)"
+    - "Maintainer (decisions)"
     - "Claude (draft)"
   tags: ["architecture", "investigate", "contract", "deploy", "audit"]
 ---
@@ -84,10 +84,10 @@ precisely where the thing is *not* installed, which is the node that could not
 host the Integration that would have declared the check. An Integration-declared
 `deploy` would be unavailable on exactly the boxes it is for.
 
-Generic over the estate: Main Site, Forgejo, Forgejo Worker, Garage, Storm
-Buckets, Rclone Runner, generic VPS. Nothing in it names the guard.
+Generic over the fleet: a web host, a forge, a CI worker, a Garage node, an
+rclone Runner, a generic VPS. Nothing in it names one service.
 
-Rejected: **a `guard deploy` investigation under the Buckets integration.**
+Rejected: **a `guard deploy` investigation under one storage integration.**
 Narrower to write, and it answers the alpha question. It answers no other node's.
 
 ### 2. The node judges evidence; it does not judge expectation
@@ -159,7 +159,7 @@ Root allowlist from node-local config, depth cap, byte cap on output.
 
 **Refused: the unbounded home-wide search**, which is what the wish asked for
 and what would have surfaced the alpha residue on the first pass. `$HOME` on a
-Storm node holds `.config/stormpulse/` (the mTLS material and the HMAC key
+node holds `.config/stormpulse/` (the mTLS material and the HMAC key
 path), `.local/share/stormpulse/` (the agent database) and whatever else the
 operator account carries. A traversal with no root and no depth reads the
 neighbourhood of every secret on the box to answer a question about one binary.
@@ -417,8 +417,8 @@ with an enforcing bound, not an absence.
 - **What data.** Unit names and their manager, absolute paths inside the
   configured roots, file sizes and mtimes, listener state per configured port,
   process names and pids, and the agent id of the node reporting. Paths may
-  contain an infrastructure account name (`/home/storm/...`); that is a
-  service account on Storm's own hardware, not a customer identity.
+  contain an infrastructure account name (`/home/<svc>/...`); that is a
+  service account on the operator's own hardware, not a tenant identity.
 - **What purpose.** Settling whether a named thing is deployed on a named node,
   which is a claim the operator and the audit firm both need to be falsifiable.
 - **What bound.** The byte cap in decision 3 is the mechanism, and it is

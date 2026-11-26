@@ -33,7 +33,7 @@ is retained; the loader adds a sealed external set from the installed ledger int
 same registry. Built-ins win every collision (D6), so both coexist; deleting the
 built-in manifest is a later migration with its own evidence. A private checkout is
 never added to `sys.path`: install records an immutable, content-addressed copy and
-loads only from it. The installed tree is `stdlib` + the versioned Storm SDK only
+loads only from it. The installed tree is `stdlib` + the versioned Pulse SDK only
 ([CORE-001](001-fitness-functions.md) Fn4 holds).
 
 **2. Three authority layers, not authorship.** Repository path proves nothing.
@@ -167,7 +167,7 @@ binding lives in the managing integration's own docs.
 
 ## Amendment (2026-07-22) — runtime loader realization
 
-The P1 surface (sign, trust, install, inspect) shipped without the runtime half.
+The loader surface (sign, trust, install, inspect) shipped without the runtime half.
 Building it, `buckets_gate` (the guard's in-process adapter, D4) as the first
 consumer, resolved these decisions:
 

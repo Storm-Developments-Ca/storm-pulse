@@ -55,11 +55,9 @@ class FreshState(StateBlob, Protocol):
 ParseConfig = Callable[[dict[str, Any]], Any]
 EnabledPredicate = Callable[[Any], bool]
 Preconditions = Callable[[Any], str | None]
-# One seam, not two. Each CommandSpec carries its own schema and (for a job) its
-# handler thunk, so an Integration contributes its whole command surface through
-# a single builder. The old split (a CommandDef map plus a parallel
-# name->factory map that had to agree but were not 1:1) is gone: there is no
-# second map to drift against.
+# One seam: each CommandSpec carries its schema and (for a job) its handler, so
+# an Integration's whole command surface comes from one builder, with no
+# parallel map to drift against.
 BuildSpecs = Callable[[Any], dict[str, CommandSpec]]
 CollectState = Callable[[Any], "StateBlob | None"]
 # The declared shape of the blob ``collect_state`` returns (CORE-008): root class
@@ -76,12 +74,9 @@ DeploySubjects = Callable[[Any], tuple[Any, ...]]
 # integration's current state blob; must accept None (no state yet) and stay honest.
 LogEnricher = Callable[[str, str], str]
 BuildLogEnricher = Callable[[Any], LogEnricher]
-# Optional host-touching readiness probe (P2): given the parsed config, report
-# the live status of each declared capability. Distinct from ``preconditions``
-# (the boot gate) but single-sourced with it - the baseline "is this live"
-# derives from ``preconditions``; this probe only adds per-capability detail.
-# Runs on the doctor/readiness/init path, NEVER under ``config check`` (CORE-000
-# side-effect-free rule; ADR CORE-007 readiness graph).
+# Optional host-touching probe: live status per declared capability, adding
+# detail over ``preconditions`` (the baseline). Runs under doctor/readiness/init,
+# NEVER ``config check`` (CORE-000 side-effect-free rule, CORE-007).
 ReadinessProbe = Callable[[Any], tuple[CapabilityStatus, ...]]
 # Components an Integration declares at register (CORE-011 d7): given its parsed
 # config and latest state blob (None before the first collect), the SdkComponent
@@ -125,10 +120,8 @@ class Integration:
     specs: BuildSpecs | None = None
     discover: CollectState | None = None
     collect_state: CollectState | None = None
-    # Optional collector for the on-demand ``{id}_refresh`` command: a
-    # variant that must bypass any internal slow-cadence caches, because
-    # an explicit refresh means "the operator just changed something".
-    # When absent, refresh uses ``collect_state``.
+    # Optional ``{id}_refresh`` collector that bypasses slow-cadence caches:
+    # the operator just changed something. Falls back to ``collect_state``.
     collect_state_fresh: CollectState | None = None
     # Required with ``collect_state`` (Function 5): the wire contract publishes
     # it under this Integration's id, so a state blob never ships undeclared.
@@ -139,7 +132,7 @@ class Integration:
     # Optional log enrichers keyed by parser name: "my state can enrich lines of
     # this parser". Parser keys are disjoint across Integrations (fitness-checked).
     log_enrichers: Mapping[str, BuildLogEnricher] | None = None
-    # Optional versioned capabilities this Integration provides (P2 readiness
+    # Optional versioned capabilities this Integration provides (readiness
     # graph). A capability token has exactly one provider among built-ins; a
     # duplicate is a boot refusal (mirrors the enricher-parser disjointness rule).
     capabilities: tuple[Capability, ...] | None = None
@@ -149,12 +142,9 @@ class Integration:
     # Optional one-shot diagnostic investigations (`stormpulse <id> investigate`).
     # Read-only by contract: an investigation observes and reports, never mutates.
     investigations: tuple[InvestigationSpec, ...] | None = None
-    # Optional deploy subjects this Integration contributes to the core `deploy`
-    # investigation (CORE-005 D14, CORE-009 D10). Takes this Integration's own
-    # parsed config, so a subject reflects what the operator configured rather
-    # than a guess. Data, never a command: no allow rule binds to it, so it is
-    # outside `command_specs_digest` and moves no control-plane pin. The node's
-    # own [investigate.deploy.<subject>] table overrides whatever it returns.
+    # Optional deploy subjects from this Integration's parsed config (CORE-009
+    # D10). Data, not a command, so outside `command_specs_digest`; the node's
+    # [investigate.deploy.<subject>] table overrides them.
     deploy_subjects: DeploySubjects | None = None
     # A raw table ``parse_config`` accepts with no host, filesystem or seal, so
     # the wire contract can build this Integration's commands in any process.

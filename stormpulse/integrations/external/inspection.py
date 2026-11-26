@@ -43,16 +43,20 @@ def inspect_package(source: Path, state_dir: Path) -> InspectionReport:
     else:
         trust_status = TrustStatus.REVOKED
 
-    # trust_status reflects the *manifest's* fingerprint while signature_fingerprint
-    # reports the *signature's*; when they disagree the report can show a trusted
-    # publisher next to a signature from a different key. That is safe only because
-    # signature_status is INVALID here. This branch reports-and-continues rather than
-    # asserting, so a structurally-valid package always yields a report.
+    # trust_status follows the manifest's fingerprint, signature_fingerprint the
+    # signature's; a mismatch is safe to show only because signature_status is
+    # INVALID here. Report and continue, so a valid structure always yields a report.
     if signature.publisher_fingerprint != parsed.publisher_fingerprint:
-        findings.append(_error("publisher_mismatch", "signature and manifest name different publishers"))
+        findings.append(
+            _error(
+                "publisher_mismatch", "signature and manifest name different publishers"
+            )
+        )
         signature_status = SignatureStatus.INVALID
     elif signature.package_digest != scan.package_digest:
-        findings.append(_error("digest_mismatch", "signature is for a different package digest"))
+        findings.append(
+            _error("digest_mismatch", "signature is for a different package digest")
+        )
         signature_status = SignatureStatus.INVALID
     elif record is None:
         signature_status = SignatureStatus.UNVERIFIABLE
@@ -65,13 +69,22 @@ def inspect_package(source: Path, state_dir: Path) -> InspectionReport:
     ):
         signature_status = SignatureStatus.VALID
     else:
-        findings.append(_error("signature_invalid", "signature does not verify against the approved key"))
+        findings.append(
+            _error(
+                "signature_invalid",
+                "signature does not verify against the approved key",
+            )
+        )
         signature_status = SignatureStatus.INVALID
 
     if trust_status is TrustStatus.UNKNOWN:
-        findings.append(_warn("publisher_unknown", "publisher is not approved on this agent"))
+        findings.append(
+            _warn("publisher_unknown", "publisher is not approved on this agent")
+        )
     elif trust_status is TrustStatus.REVOKED:
-        findings.append(_warn("publisher_revoked", "publisher has been revoked on this agent"))
+        findings.append(
+            _warn("publisher_revoked", "publisher has been revoked on this agent")
+        )
 
     return InspectionReport(
         manifest=parsed,
@@ -82,7 +95,12 @@ def inspect_package(source: Path, state_dir: Path) -> InspectionReport:
         signature_status=signature_status,
         file_count=scan.file_count,
         total_bytes=scan.total_bytes,
-        findings=tuple(sorted(findings, key=lambda f: (_SEVERITY_RANK[f.severity], f.code, f.path or ""))),
+        findings=tuple(
+            sorted(
+                findings,
+                key=lambda f: (_SEVERITY_RANK[f.severity], f.code, f.path or ""),
+            )
+        ),
         executable_code_loaded=False,
     )
 

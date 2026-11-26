@@ -1,14 +1,8 @@
 """The Storm Pulse integration SDK (CORE-007 decision 5).
 
-Foundation layer (CORE-000): this package imports **nothing** from the rest of
-``stormpulse`` and carries no host-mutating primitive. It is the stable, versioned
-contract a private integration's wizard is written against: ``stdlib`` plus this
-package only. The Framework wizard engine (``stormpulse/wizard/``) consumes this
-data and owns every side effect.
-
-``SDK_API`` is the single integer version of this contract. A plan or manifest
-built against a newer ``SDK_API`` than the running host is refused (I14); the
-concrete ``stormpulse update`` behavior on a compat break is CORE-002 / P3 work.
+Foundation (CORE-000): imports nothing else from ``stormpulse`` and mutates
+nothing; the wizard engine owns side effects. ``SDK_API`` versions the
+contract: a plan or manifest built against a newer one is refused (I14).
 """
 
 from __future__ import annotations

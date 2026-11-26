@@ -1,14 +1,9 @@
-"""Handler for ``garage_provision_customer_bucket``.
+"""Handler for ``garage_provision_customer_bucket`` via the admin HTTP API.
 
-Creates a bucket and its admin key atomically via the admin HTTP API.
-``CreateKey`` runs first (the bucket's local alias needs the key
-id), then a single ``CreateBucket`` call binds the admin key's local alias and
-grants its read/write/owner permissions in one Garage transaction. The CLI
-throwaway-alias dance is gone: the admin API addresses the bucket by id and
-returns it directly, so no global alias is ever created.
-
-Rollback is one step: if the bucket create fails, the orphan admin key is
-deleted. Additional keys (rw/ro) are added later via ``provision_additional_key``.
+``CreateKey`` first (the local alias needs its id), then one ``CreateBucket``
+binds that alias and grants read/write/owner in a single transaction. No
+global alias is ever created. Rollback: a failed bucket create deletes the
+orphan key. More keys come via ``provision_additional_key``.
 """
 
 from __future__ import annotations
@@ -198,7 +193,7 @@ async def run_provision_customer_bucket(
 
     # ---- Success ----
     # Expose the 16-char prefix downstream: the admin API and CLI both accept it
-    # as a bucket reference. Storm stores it in CustomerBucket.garage_bucket_id.
+    # as a bucket reference. The control plane stores it as garage_bucket_id.
     bucket_uuid_short = bucket_uuid[:16]
     await progress("finalizing", _TOTAL_STEPS, _TOTAL_STEPS, "Provisioning complete")
     return JobOutcome(

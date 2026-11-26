@@ -1,4 +1,4 @@
-"""The apply environment and the capability-provider seam (P2, CORE-007).
+"""The apply environment and the capability-provider seam (CORE-007).
 
 Framework layer. ``ApplyEnv`` carries every host-side handle the engine needs, so
 the engine itself imports no Feature and no host global: tests inject fakes, the
@@ -19,13 +19,13 @@ if TYPE_CHECKING:
 
 
 class CapabilityProvider(Protocol):
-    """A registered handler for a capability-backed mutation (P2: the Caddy
+    """A registered handler for a capability-backed mutation (e.g. the Caddy
     drop-in). Owns its own capture / forward / verify / compensate so the engine
     never imports the Feature that provides the capability.
 
     The real ``caddy.drop_in.v1`` provider that mutates an operator's Caddy config
-    lands with its first consumer (buckets-gate, P5); P2 proves the seam with a
-    synthetic provider.
+    lands with its first consumer; until then a synthetic provider proves the
+    seam.
     """
 
     def capture(self, mutation: CaddyDropIn, env: ApplyEnv) -> bytes | None:
@@ -40,7 +40,9 @@ class CapabilityProvider(Protocol):
         """Confirm the drop-in is written and imported."""
         ...
 
-    def compensate(self, mutation: CaddyDropIn, env: ApplyEnv, pre: bytes | None) -> None:
+    def compensate(
+        self, mutation: CaddyDropIn, env: ApplyEnv, pre: bytes | None
+    ) -> None:
         """Undo the drop-in (remove it, or restore the pre-image)."""
         ...
 

@@ -260,10 +260,8 @@ def logging_init_step(config_path: Path) -> None:
         f"  Found {len(containers)} running container(s): {', '.join(containers)}",
         file=sys.stderr,
     )
-    # Read existing group names so re-running init never appends a duplicate block
-    # (a duplicate name is now skipped-with-warning at load, but not writing it in
-    # the first place is cleaner). The `logging init` command already does this via
-    # run_init; this is the framework-step path catching up.
+    # Existing group names, so re-running init never appends a duplicate block
+    # (load would skip it with a warning; better never written).
     existing = _existing_log_group_names(config_path)
     log_groups = prompt_logging_setup(containers, existing_groups=existing)
     if not log_groups:

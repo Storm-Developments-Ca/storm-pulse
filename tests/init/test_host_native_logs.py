@@ -49,10 +49,8 @@ def test_log_file_signal_appends_on_confirm(cfg: Path) -> None:
     caddy_group = next(g for g in raw["log_groups"] if g["name"] == "caddy")
     assert caddy_group["source_type"] == "file"
     assert caddy_group["parser"] == "caddy_json"
-    # Must be `source_path` (the schema key the loader requires for file sources),
-    # NOT `path`. Asserting `path` here is what let the 2026-06-06 crash-loop ship:
-    # the template wrote `path`, the loader needs `source_path`, and this test
-    # rubber-stamped the wrong key.
+    # The loader requires `source_path`, NOT `path`; a template writing `path`
+    # once shipped a crash loop past a test that asserted the wrong key.
     assert "path" not in caddy_group
     assert caddy_group["source_path"] == str(DEFAULT_CADDY_ACCESS_LOG)
 
@@ -98,13 +96,8 @@ def test_idempotent_skip_when_already_present(cfg: Path) -> None:
         mock_prompt.assert_not_called()
 
 
-# ---------------------------------------------------------------------------
-# offer_caddy_events_log_group - the cert-lifecycle sibling
-# ---------------------------------------------------------------------------
-#
-# Regression, 2026-06-11: certmagic events (tls.obtain etc.) never appear in
-# the access log, so without this group cert_obtained never ships and every
-# custom domain sticks on CERTIFICATE PENDING while the site serves fine.
+# --- offer_caddy_events_log_group: certmagic events never reach the access log,
+# so without this group custom domains stick on CERTIFICATE PENDING.
 
 
 def test_events_no_signal_no_offer(cfg: Path) -> None:

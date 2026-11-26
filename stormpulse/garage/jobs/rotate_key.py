@@ -1,15 +1,9 @@
-"""Handler for ``garage_rotate_customer_key``.
+"""Handler for ``garage_rotate_customer_key`` via the admin HTTP API.
 
-Four-step rotation: create new key, allow permissions, attach local alias,
-delete old key. Permissions are per-(bucket, key) in Garage, so the new key
-needs them granted explicitly - they can't be inherited.
-
-Atomic rollback on any failure (rather than leaving the new key alive) is
-forced by the dashboard data model: ``CustomerKey.garage_key_id`` is a
-single field per ``(bucket, key_type)`` slot, so two live keys in one slot
-is unrepresentable.
-
-All Garage interaction is the admin HTTP API, never the CLI.
+Create new key, allow permissions (per-(bucket, key), never inherited), attach
+local alias, delete old key. Any failure rolls back fully: one
+``CustomerKey.garage_key_id`` per ``(bucket, key_type)`` slot cannot hold two
+live keys.
 """
 
 from __future__ import annotations

@@ -1,29 +1,10 @@
 """The file-browser walk against a real Garage: pagination, prefixes, scale.
 
-``walk_bucket_stats`` is the file browser's backend. Every folder click in the
-dashboard is one walk under a prefix, run agent-side and signed on loopback so
-the customer's home IP never lands in Garage's access log on a folder click
-(the privacy reason in the handler's own docstring).
-
-Two things here only a real Garage can prove, and both are the file browser
-working or silently lying:
-
-- **Pagination past 1000 objects.** ListObjectsV2 caps a page at 1000, so every
-  real customer bucket is multi-page. Page two rides Garage's own continuation
-  token back as a signed query parameter, and that token is opaque bytes: the
-  one this cluster returns literally starts with ``]`` (``]b2JqLTEwMDAuYmlu``),
-  a character that must be percent-encoded in the SigV4 canonical query or the
-  signature fails. A fake generates trivial tokens and can never exercise that,
-  so a broken re-sign would pass every fake test and truncate every real
-  bucket's count at 1000.
-
-- **Prefix encoding.** A folder named ``2024 vacation`` or ``a+b`` walks only if
-  the space / plus survive both the URL and the signature. Verified against
-  v2.3.0: they do, once the objects are genuinely seeded (a naive seed that
-  mangles the same characters is the trap that makes the LIST look broken).
-
-The default suite's fake proves the accumulation loop; only this proves the
-loop survives a real Garage's paging and signing.
+Past 1000 objects, page two re-signs Garage's opaque continuation token, which
+can start with ``]`` and must be percent-encoded in the SigV4 canonical query;
+fakes never exercise that and a broken re-sign truncates counts at 1000.
+Prefixes like ``2024 vacation`` or ``a+b`` must survive URL and signature
+(verified on v2.3.0, given a seed that does not mangle them itself).
 """
 
 from __future__ import annotations
@@ -76,8 +57,14 @@ def large_bucket(wire: WireEnv) -> Iterator[str]:
     name = "wire-walk-large"
     garage_cli("bucket", "create", name)
     garage_cli(
-        "bucket", "allow", "--read", "--write", "--owner", name,
-        "--key", wire.access_key,
+        "bucket",
+        "allow",
+        "--read",
+        "--write",
+        "--owner",
+        name,
+        "--key",
+        wire.access_key,
     )
     seed_objects(wire, name, [f"obj-{i:05d}.bin" for i in range(_LARGE_N)], _BODY)
     try:
@@ -87,12 +74,12 @@ def large_bucket(wire: WireEnv) -> Iterator[str]:
         garage_cli("bucket", "delete", "--yes", name)
 
 
-def _walk(
-    wire: WireEnv, bucket: str, prefix: str = "", max_objects: int = 100_000
-):
+def _walk(wire: WireEnv, bucket: str, prefix: str = "", max_objects: int = 100_000):
     client = GarageS3Client(
-        endpoint=wire.s3_endpoint, region=wire.region,
-        access_key=wire.access_key, secret_key=wire.secret_key,
+        endpoint=wire.s3_endpoint,
+        region=wire.region,
+        access_key=wire.access_key,
+        secret_key=wire.secret_key,
     )
     import asyncio
 
@@ -123,9 +110,7 @@ def test_walk_counts_every_object_across_multiple_pages(
     assert out.extras["truncated"] is False
 
 
-def test_walk_sums_exact_bytes_across_pages(
-    wire: WireEnv, large_bucket: str
-) -> None:
+def test_walk_sums_exact_bytes_across_pages(wire: WireEnv, large_bucket: str) -> None:
     """Bytes accumulate correctly across every page, not just page one.
 
     The number the file browser shows as folder size. A per-page reset or a
@@ -180,13 +165,14 @@ def test_walk_a_folder_whose_name_has_a_space(
 ) -> None:
     """A prefix with a space walks the folder, proving SigV4 query encoding.
 
-    "2024 vacation" is an ordinary folder name a customer will make. The space
+    "2024 vacation" is an ordinary folder name a bucket owner will make. The space
     has to survive both the URL and the signature; if the canonical query
     encoding were wrong the walk would return nothing and the folder would look
     empty in the browser.
     """
     seed_objects(
-        wire, bucket.name,
+        wire,
+        bucket.name,
         [
             "photos/2024 vacation/beach.jpg",
             "photos/2024 vacation/sunset.jpg",
@@ -222,7 +208,8 @@ def test_walk_prefix_is_recursive_across_subfolders(
     nested object counts toward its ancestor folders.
     """
     seed_objects(
-        wire, bucket.name,
+        wire,
+        bucket.name,
         [
             "docs/readme.txt",
             "docs/deep/nested/here.txt",
@@ -270,8 +257,10 @@ def test_walk_with_a_bad_secret_reports_auth_failed(
     import asyncio
 
     bad = GarageS3Client(
-        endpoint=wire.s3_endpoint, region=wire.region,
-        access_key=wire.access_key, secret_key="wrong-secret-deliberately",
+        endpoint=wire.s3_endpoint,
+        region=wire.region,
+        access_key=wire.access_key,
+        secret_key="wrong-secret-deliberately",
     )
     out = asyncio.run(
         run_walk_bucket_stats(_ProgressRecorder(), bad, bucket.name, "", 100_000)

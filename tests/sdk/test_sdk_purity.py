@@ -1,8 +1,8 @@
 """C5 / I1: ``stormpulse.sdk`` is pure Foundation.
 
 Importing the SDK in a fresh interpreter must pull in NO other ``stormpulse.*``
-module (no Framework, Feature, or Entry code). This is the fence that lets P3's
-dynamic loader trust the layer, and it is what makes the SDK safe for external
+module (no Framework, Feature, or Entry code). This is the fence that lets the
+runtime loader trust the layer, and it is what makes the SDK safe for external
 plugin code to import.
 """
 
@@ -30,9 +30,7 @@ def test_importing_sdk_pulls_in_no_other_stormpulse_module() -> None:
     )
     loaded = [m for m in out.stdout.splitlines() if m]
     offenders = [
-        m
-        for m in loaded
-        if m != "stormpulse" and not m.startswith("stormpulse.sdk")
+        m for m in loaded if m != "stormpulse" and not m.startswith("stormpulse.sdk")
     ]
     assert offenders == [], f"stormpulse.sdk pulled in non-SDK modules: {offenders}"
 

@@ -178,7 +178,7 @@ def build_agent_dependencies(
                     f"{owner!r} (CORE-005 decision 13: parser keys are disjoint)"
                 )
     # One provider per capability token: a later declarer of a token a built-in
-    # already provides is a boot refusal (P2 readiness graph, CORE-007).
+    # already provides is a boot refusal (readiness graph, CORE-007).
     capability_losers = capability_provider_conflicts()
     for integ in registered_integrations():
         raw = config.integrations.get(integ.id)

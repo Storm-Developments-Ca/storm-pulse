@@ -1,18 +1,9 @@
 """External-loader no-execution fence (CORE-007).
 
-Install and inspect identify, verify, and install packages but never import or
-execute their code, so an untrusted package can always be inspected safely. This
-is an AST check (not a substring grep, which would fire on ``literal_eval`` and
-miss ``getattr``-obfuscated calls): it fails if anything in
-``integrations/external/`` or the loader CLI glue imports ``importlib``/``runpy``,
-calls ``eval``/``exec``, or mutates ``sys.path``.
-
-The runtime loader (``loader.py``) is the ONE sanctioned executor: it imports
-sealed, granted adapter code, so it is excluded by name. The fence is thus a
-per-file allowlist inside ``external/``, not a directory-level rule - every other
-module stays no-execution, and a reviewer knows ``loader.py`` is the sole
-carve-out. Its value is catching *accidental* reintroduction of execution into a
-neighboring no-execution module.
+Install and inspect never run package code, so an untrusted package is always
+safe to inspect. By AST, fails on ``importlib``/``runpy``, ``eval``/``exec`` or
+``sys.path`` mutation in ``integrations/external/`` or the CLI glue.
+``loader.py``, the one sanctioned executor, is excluded by name.
 """
 
 from __future__ import annotations
@@ -45,7 +36,9 @@ def _scoped_files() -> list[Path]:
     files: list[Path] = []
     for directory in _SCOPE_DIRS:
         if directory.is_dir():
-            files.extend(sorted(p for p in directory.rglob("*.py") if p not in _SCOPE_EXCLUDE))
+            files.extend(
+                sorted(p for p in directory.rglob("*.py") if p not in _SCOPE_EXCLUDE)
+            )
     files.extend(path for path in _SCOPE_FILES if path.is_file())
     return files
 
@@ -65,7 +58,11 @@ def scan_source(rel: str, source: str) -> list[str]:
         elif isinstance(node, ast.ImportFrom):
             if node.module and node.module.split(".")[0] in _FORBIDDEN_IMPORT_ROOTS:
                 violations.append(f"{rel}:{node.lineno} imports from {node.module}")
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _FORBIDDEN_CALLS:
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in _FORBIDDEN_CALLS
+        ):
             violations.append(f"{rel}:{node.lineno} calls {node.func.id}()")
         elif (
             isinstance(node, ast.Call)
@@ -76,7 +73,9 @@ def scan_source(rel: str, source: str) -> list[str]:
             violations.append(f"{rel}:{node.lineno} mutates sys.path")
         elif isinstance(node, ast.Assign):
             violations.extend(
-                f"{rel}:{node.lineno} assigns sys.path" for target in node.targets if _is_sys_path(target)
+                f"{rel}:{node.lineno} assigns sys.path"
+                for target in node.targets
+                if _is_sys_path(target)
             )
         elif isinstance(node, ast.AugAssign) and _is_sys_path(node.target):
             violations.append(f"{rel}:{node.lineno} augments sys.path")

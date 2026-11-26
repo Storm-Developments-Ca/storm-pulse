@@ -1,9 +1,9 @@
-"""The mutation receipt (P2, CORE-007). Canonical-JSON, local only.
+"""The mutation receipt (CORE-007). Canonical-JSON, local only.
 
 Framework layer. A receipt records what a plan applied and how it ended
 (``committed`` / ``rolled_back`` / ``partial_rollback``); it is not a load or
-command grant. Follows P1's canonical-JSON discipline (sorted keys, compact
-separators, one trailing newline) without importing the P1 codec.
+command grant. Follows the loader's canonical-JSON discipline (sorted keys,
+compact separators, one trailing newline) without importing its codec.
 """
 
 from __future__ import annotations
@@ -52,15 +52,12 @@ class MutationReceipt:
         return data
 
     def to_canonical_json(self) -> str:
-        return (
-            json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"))
-            + "\n"
-        )
+        return json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":")) + "\n"
 
 
 def persist_receipt(state_dir: Path, receipt: MutationReceipt) -> Path:
     """Atomically write a mutation receipt under the state area, content-addressed
-    by its canonical JSON (the same discipline as the P1 install receipts). Every
+    by its canonical JSON (the same discipline as the install receipts). Every
     apply - committed, rolled back, or partially rolled back - leaves this record."""
     data = receipt.to_canonical_json().encode("utf-8")
     digest = hashlib.sha256(data).hexdigest()

@@ -1,14 +1,8 @@
 """Function 4: runtime dependency allowlist.
 
-Security Architecture supply-chain - the agent ships with exactly three
-runtime dependencies. Two assertions:
-
-  (a) ``[project.dependencies]`` in pyproject.toml is a subset of the
-      allowlist.
-  (b) No module in ``stormpulse/`` imports a third-party top-level
-      package outside that allowlist plus the standard library. Part
-      (b) catches the "pip install X and import it without declaring"
-      bypass that part (a) alone would miss.
+The agent ships with exactly three runtime dependencies. ``pyproject.toml``
+declares a subset of the allowlist, and no ``stormpulse/`` module imports a
+third-party package outside it (catches "installed but never declared").
 """
 
 from __future__ import annotations

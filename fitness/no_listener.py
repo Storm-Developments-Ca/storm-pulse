@@ -1,22 +1,9 @@
 """Function 10: the agent never listens on a port.
 
-Security Architecture, Layer 1, and the claim is published: the wiki's
-Security-Architecture page states "the agent never listens on a port; all
-connections are outbound to the dashboard". A customer or a reviewer can
-check that claim by reading this source tree, so it must stay true by
-mechanism and not by discipline. This check is the mechanism.
-
-Two things are refused in ``stormpulse/``:
-
-- A server-side socket call: ``bind``, ``listen``, ``serve_forever``,
-  ``create_server``, ``start_server``, or ``socketserver``/``http.server``
-  construction. Matched on the attribute name, so it fires on any receiver.
-- An import of a module whose only purpose is to accept connections.
-
-The false positive worth knowing about: ``bind`` is also a perfectly
-ordinary method name. Matching the attribute alone is deliberately blunt,
-because a blunt refusal on a security claim is the right trade, and the
-baseline file is the documented escape hatch for a real exception.
+A published claim, so it holds by mechanism. Refuses server-side socket calls
+(``bind``, ``listen``, ``serve_forever``, ``create_server``, ...) matched by
+attribute name on any receiver, and imports of accept-only modules. Blunt on
+purpose: an ordinary ``bind`` goes in the baseline file.
 """
 
 from __future__ import annotations
@@ -27,23 +14,27 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent / "stormpulse"
 
 # Attribute names that only appear when something is accepting connections.
-LISTENING_CALLS = frozenset({
-    "bind",
-    "listen",
-    "serve_forever",
-    "create_server",
-    "start_server",
-    "create_unix_server",
-})
+LISTENING_CALLS = frozenset(
+    {
+        "bind",
+        "listen",
+        "serve_forever",
+        "create_server",
+        "start_server",
+        "create_unix_server",
+    }
+)
 
 # Modules that exist to accept connections. An import is enough to fail:
 # there is no legitimate reason for the agent to hold one.
-LISTENING_MODULES = frozenset({
-    "socketserver",
-    "http.server",
-    "wsgiref",
-    "xmlrpc.server",
-})
+LISTENING_MODULES = frozenset(
+    {
+        "socketserver",
+        "http.server",
+        "wsgiref",
+        "xmlrpc.server",
+    }
+)
 
 
 def _module_violation(node: ast.AST, rel: Path) -> str | None:
@@ -73,8 +64,10 @@ def check_no_listener() -> list[str]:
             if not isinstance(node, ast.Call):
                 continue
             func = node.func
-            name = func.attr if isinstance(func, ast.Attribute) else (
-                func.id if isinstance(func, ast.Name) else None
+            name = (
+                func.attr
+                if isinstance(func, ast.Attribute)
+                else (func.id if isinstance(func, ast.Name) else None)
             )
             if name in LISTENING_CALLS:
                 violations.append(

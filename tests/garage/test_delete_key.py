@@ -1,15 +1,8 @@
-"""Tests for stormpulse.garage.jobs.delete_key.
+"""Tests for stormpulse.garage.jobs.delete_key (ADR garage/001).
 
-Admin-API key delete that reports a structured confirmed-gone outcome
-(ADR garage/001), backing the credential-kill tombstone sweep.
-The contract the sweep depends on:
-
-  - 2xx          -> success, outcome="deleted",        confirmed_absent=True
-  - positive 404 -> success, outcome="already_absent",  confirmed_absent=True
-  - anything else -> success=False (transient; the key is NOT certified gone)
-
-As in the other migrated handlers, we patch ``admin_api`` and assert on the
-recorded calls.
+The tombstone sweep's contract: 2xx -> ``deleted``, positive 404 ->
+``already_absent`` (both confirmed_absent=True); anything else ->
+success=False, never certified gone. Patches ``admin_api``, asserts calls.
 """
 
 from __future__ import annotations
@@ -45,7 +38,11 @@ class _ProgressRecorder:
         self.events: list[tuple[str, int, int | None, str]] = []
 
     async def __call__(
-        self, stage: str, current: int, total: int | None, message: str,
+        self,
+        stage: str,
+        current: int,
+        total: int | None,
+        message: str,
         *,
         transfer: object | None = None,
         bytes_freed: object | None = None,
@@ -59,7 +56,11 @@ class _FakeAdmin:
         self.calls: list[str] = []
 
     def delete_key(
-        self, *, admin_url: str, admin_token: str, access_key_id: str,
+        self,
+        *,
+        admin_url: str,
+        admin_token: str,
+        access_key_id: str,
     ) -> tuple[bool, str]:
         self.calls.append(access_key_id)
         return self.result
@@ -68,19 +69,23 @@ class _FakeAdmin:
     @staticmethod
     def is_not_found(err: str) -> bool:
         from stormpulse.garage import admin_api
+
         return admin_api.is_not_found(err)
 
 
 def _install(monkeypatch: pytest.MonkeyPatch, result: tuple[bool, str]) -> _FakeAdmin:
     fake = _FakeAdmin(result)
     monkeypatch.setattr(
-        "stormpulse.garage.jobs.delete_key.admin_api.delete_key", fake.delete_key,
+        "stormpulse.garage.jobs.delete_key.admin_api.delete_key",
+        fake.delete_key,
     )
     return fake
 
 
 async def _run(
-    *, config: GarageConfig | None = None, key_id: str = _KEY_ID,
+    *,
+    config: GarageConfig | None = None,
+    key_id: str = _KEY_ID,
 ) -> JobOutcome:
     return await run_delete_key(
         progress=_ProgressRecorder(),

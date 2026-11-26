@@ -94,13 +94,9 @@ COMMAND_REGISTRY: dict[str, CommandSpec] = {
             ),
         },
     ),
-    # Sibling of run_verify_block for the dashboard's apply-block path.
-    # Same HMAC-signed-shell trust shift (see the run_verify_block
-    # comment above); the parameter name, timeout, and byte cap differ
-    # because apply scripts include long-running work (docker pull,
-    # vulnerability scans, image builds) and multi-line heredocs that
-    # the verify limits were never sized for. Seal-gated identically to
-    # run_verify_block, see build_registry below.
+    # Apply-block sibling of run_verify_block: same signed-shell trust and seal
+    # gate, but larger timeout and byte cap for long-running apply scripts
+    # (docker pull, scans, builds) and multi-line heredocs.
     APPLY_BLOCK_COMMAND: CommandSpec(
         group="signoff",
         command=["/bin/bash", "-c", "{apply_command}"],
@@ -126,14 +122,9 @@ def build_registry(
 ) -> dict[str, CommandSpec]:
     """Merge built-in commands with config-defined commands.
 
-    Config commands override built-ins on name collision.
-    Commands in *disabled* are removed from the final registry.
-
-    When ``signoff_sealed`` is true, both ``run_verify_block`` and
-    ``run_apply_block`` are excluded. A sealed agent advertises (and
-    accepts) the same pre-0.1.8 capability set, so the dashboard's
-    verify and apply hatches are both gone until the operator unseals
-    on the host. See ``stormpulse.signoff`` and ADR CORE-004.
+    Config commands win on collision; *disabled* names are removed. When
+    ``signoff_sealed``, ``run_verify_block`` and ``run_apply_block`` are
+    excluded until the operator unseals on the host (CORE-004).
     """
     merged = {**COMMAND_REGISTRY, **config_commands}
     auto_disabled = SEALED_COMMANDS if signoff_sealed else frozenset()

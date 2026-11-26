@@ -1,18 +1,9 @@
 """CLI handler for ``stormpulse config check`` (CORE-005 decisions 5, 7).
 
-Validates the TOML without booting: core config is fatal (exit 1, the line
-``stormpulse update`` gates on), each Integration section is reported as it
-would resolve at boot. Live preconditions are NOT run here - they touch the
-running system (docker, the Caddy admin API); this is a pre-flight, the loud
-restart is the real fail-fast.
-
-Sealed external adapters (CORE-007) are loaded here exactly as boot loads them,
-from the same state dir, so a ``[section]`` a sealed adapter claims resolves the
-same way in both places. Before this the pre-flight knew only the built-ins and
-told the operator a sealed adapter's section "will be ignored at boot" while
-boot went on to load it: a warning identical for "fine" and "broken" is a dead
-knob (CONTEXT.md, privacy by design). Loading reads the grant tree and imports
-the package; it writes nothing.
+Validates TOML without booting: bad core config exits 1 (``stormpulse update``
+gates on it); each Integration section is reported as boot would resolve it.
+Live preconditions are skipped. Sealed adapters (CORE-007) load exactly as at
+boot, so their sections resolve the same; loading writes nothing.
 """
 
 from __future__ import annotations
@@ -24,10 +15,9 @@ from pathlib import Path
 
 from stormpulse.init.files import default_config_path
 
-# The loader reports a granted adapter it could not load through these loggers
-# (soft-disable, never an exception). The CLI configures no logging, so without
-# a handler the reason would vanish and the section would read as merely
-# unknown; the reason is the whole point of running the loader pre-flight.
+# The loader soft-disables a broken adapter via these loggers. The CLI has no
+# logging config, so without a handler the reason, the point of the pre-flight,
+# would vanish.
 _LOADER_LOGGERS = (
     "stormpulse.agent.external_adapters",
     "stormpulse.integrations.external.loader",

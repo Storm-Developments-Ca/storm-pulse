@@ -152,12 +152,9 @@ def build_job_specs(config: GarageConfig) -> dict[str, CommandSpec]:
     )
 
     return {
-        # The Headroom wall, applied via the Garage admin HTTP API
-        # (UpdateBucket), not the CLI: a typed call instead of scraping CLI text,
-        # addressing the bucket by id (garage_bucket_id, never the local alias).
-        # Handled by the JobManager, see garage/set_quota.py. The website's
-        # recompute + provision dispatch this with bucket_id + max_size (decimal
-        # bytes); without it, buckets silently carry no quota.
+        # The Headroom wall, via admin API UpdateBucket by bucket id (never the
+        # local alias). Website recompute + provision dispatch it with
+        # bucket_id + max_size (decimal bytes); without it there is no quota.
         "garage_bucket_set_quota": CommandSpec(
             group="garage",
             command=["garage_bucket_set_quota"],  # internal - handled by JobManager
@@ -167,7 +164,7 @@ def build_job_specs(config: GarageConfig) -> dict[str, CommandSpec]:
             result=SetQuotaResult,
             # The recompute's OWN action: a post-success push would re-enter the
             # recompute and dispatch more set_quotas (a feedback loop), and a quota
-            # change alters no customer-visible usage. No post-mutation refresh.
+            # change alters no tenant-visible usage. No post-mutation refresh.
             self_reconciling=True,
             handler=lambda params: make_set_quota_handler(
                 params,
@@ -604,7 +601,7 @@ def build_job_specs(config: GarageConfig) -> dict[str, CommandSpec]:
             timeout=30,
             description=(
                 "Read-only: return the buckets an account key "
-                "owns via GetKeyInfo. Storm does not store the key->bucket "
+                "owns via GetKeyInfo. The control plane does not store the key->bucket "
                 "link, so the dashboard's per-key bucket list and revoke "
                 "at-risk split come from this live read."
             ),
@@ -625,7 +622,7 @@ def build_job_specs(config: GarageConfig) -> dict[str, CommandSpec]:
             description=(
                 "Read-only: return the access keys that own a "
                 "bucket via GetBucketInfo. Inverse of garage_get_key_buckets; "
-                "Storm matches the ids to AccountKey rows for the bucket-detail "
+                "The control plane matches the ids to AccountKey rows for the bucket-detail "
                 "provenance line."
             ),
             mode="job",
@@ -723,7 +720,7 @@ def build_job_specs(config: GarageConfig) -> dict[str, CommandSpec]:
                     placeholder="prefix",
                     default="",
                     # Empty (= root) or a non-control S3 key-prefix ending in '/'.
-                    # This agent is the only charset gate; the website checks structure.
+                    # This agent is the only charset gate; the control plane checks structure.
                     pattern=r"|[^/\x00-\x1f\x7f-\x9f][^\x00-\x1f\x7f-\x9f]*/",
                     description="Prefix to walk under; '' = bucket root",
                 ),

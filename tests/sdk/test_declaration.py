@@ -181,15 +181,9 @@ def test_digest_is_sensitive_to_semantic_change() -> None:
 def test_digest_bytes_are_frozen_against_a_recorded_value() -> None:
     """A sealed grant in the field is pinned to these exact bytes.
 
-    ``command_specs_digest`` is what a ``command_contributor`` grant binds to,
-    so a refactor that changes its output silently invalidates every grant
-    already sealed against a released package: the host recomputes, disagrees,
-    and the adapter's commands stop being dispatched. Nothing in this repo would
-    look broken.
-
-    These values were captured from the implementation as it stood before
-    ``canonical_digest`` was extracted (CORE-008 decision 3). Extracting the
-    convention had to be a pure refactor, and this is what proves it was.
+    A ``command_contributor`` grant binds to ``command_specs_digest``; changed
+    output silently stops every sealed adapter's commands. Captured before
+    ``canonical_digest`` was extracted (CORE-008 decision 3).
     """
     specs = {
         "demo_status": SdkCommandSpec(

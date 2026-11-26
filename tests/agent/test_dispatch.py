@@ -663,11 +663,8 @@ async def test_a_reseal_from_another_process_stops_the_next_hatch_step(
     assert (second["step_index"], second["failure_reason"]) == (1, "signoff_sealed")
 
 
-# ---------------------------------------------------------------------------
-# Unseal-before-restart: hatch command missing from the boot-built registry
-# while the agent is unsealed (ADR CORE-004). Simulated by dropping the
-# command from the registry, which is what a boot-time-sealed agent has.
-# ---------------------------------------------------------------------------
+# --- Unseal-before-restart (CORE-004): an unsealed agent whose boot-built
+# registry lacks the hatch command, simulated by dropping it from the registry.
 
 
 @pytest.mark.asyncio

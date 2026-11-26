@@ -101,10 +101,8 @@ def _write_files(config: InitConfig, config_path: Path, *, force: bool) -> None:
     write_user_systemd_unit(systemd_path, unit_content, force=force)
     print(f"  Systemd: {systemd_path}", file=sys.stderr)
 
-    # Feature install steps (Garage, logging, signoff, ...). Features
-    # register their step with stormpulse.init.registry; the orchestrator
-    # runs them here without importing any feature - the CORE-000
-    # dependency inversion.
+    # Feature install steps, registered via stormpulse.init.registry and run
+    # without importing any feature (CORE-000 dependency inversion).
     for step in registered_init_steps():
         step(config_path)
 

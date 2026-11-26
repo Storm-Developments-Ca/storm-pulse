@@ -1,13 +1,8 @@
 """Tests for stormpulse.garage.jobs.converge_account_key_rotation.
 
-One idempotent pass that grants the new account key owner + alias on every
-bucket the old key owns that the new key does not. The contract the Storm-side
-convergence loop depends on:
-
-  - a pass with nothing left to transfer -> converged=True
-  - a pass that transfers buckets       -> converged=False (re-dispatch to confirm)
-  - old key already gone (404)          -> converged=True
-  - new key unreadable                  -> failure (retry next tick)
+The contract the control plane's loop depends on: nothing left to transfer
+-> converged=True; buckets transferred -> converged=False (re-dispatch);
+old key gone (404) -> converged=True; new key unreadable -> failure.
 """
 
 from __future__ import annotations

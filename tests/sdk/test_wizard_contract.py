@@ -4,8 +4,8 @@ CORE-007 is explicit that this is NOT a sandbox - in-process Python is trusted,
 not confined. So the property proven here is the *contract*: a wizard's methods
 receive a frozen, data-only ``InitContext`` and return SDK data; applying is the
 host's job. A well-behaved wizard cannot accidentally mutate the host, and the
-plan is inert until ``apply_plan`` runs it. Confinement of malicious code is P3+
-out-of-process work, deliberately not claimed here.
+plan is inert until ``apply_plan`` runs it. Confining malicious code would need
+out-of-process isolation, deliberately not claimed here.
 """
 
 from __future__ import annotations

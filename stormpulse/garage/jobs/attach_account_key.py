@@ -1,14 +1,9 @@
-"""Handler for ``garage_attach_account_key``.
+"""Handler for ``garage_attach_account_key``: the inverse of detach.
 
-Grant an account key access to an existing dashboard bucket: the
-literal inverse of ``garage_detach_account_key``. Where detach does
-``DenyBucketKey`` + alias-remove + grant-absent read-back, attach does
-``AllowBucketKey`` (at a chosen tier) + alias-add + grant-present read-back.
-
-It is a deliberate, password-gated widening of a root credential's reach
-(enforced at the website endpoint), so the grant is least-privilege: the
-caller picks ro / rw / owner. The read-back confirms the grant actually landed
-before reporting success.
+``AllowBucketKey`` at a chosen tier + alias-add + grant-present read-back.
+A password-gated widening of a root credential's reach (gated by the caller),
+so the caller picks least privilege (ro / rw / owner) and the read-back
+confirms the grant landed before success.
 """
 
 from __future__ import annotations
@@ -140,11 +135,8 @@ async def run_attach_account_key(
         )
 
     # ---- Step 1b: deny the complement so the grant is EXACTLY the tier ----
-    # AllowBucketKey only widens. To make attach a precise SET, so a change-scope
-    # can NARROW (e.g. owner -> ro on a re-attach), deny every permission bit the
-    # tier excludes. The owner tier excludes nothing, so it denies nothing. The
-    # deny op's own positive result is the authoritative confirmation the bits
-    # were removed. (Slice 3.)
+    # AllowBucketKey only widens; denying the excluded bits lets a re-attach
+    # narrow (owner -> ro). The deny op's own result confirms the removal.
     if not (read and write and owner):
         ok, err = await asyncio.to_thread(
             admin_api.deny_bucket_key,

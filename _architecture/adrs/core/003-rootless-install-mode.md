@@ -13,7 +13,7 @@ adr:
 
 ## Context
 
-Storm Developments' `001-ubuntu-baseline` hardening playbook runs Docker rootless and removes the `docker` group. The existing system install assumes both: `usermod -aG docker stormpulse` and `User=stormpulse` in a system unit. Hardened Storm boxes therefore cannot run Pulse without weakening the hardening posture.
+A hardened host baseline runs Docker rootless and removes the `docker` group. The existing system install assumes both: `usermod -aG docker stormpulse` and `User=stormpulse` in a system unit. Hardened boxes therefore cannot run Pulse without weakening the hardening posture.
 
 Rootless Docker is per-user; the socket at `$XDG_RUNTIME_DIR/docker.sock` is mode 0600 owned by whoever started rootless dockerd. Reaching it from another user means ACLs or running as that user. The latter is simpler and matches mainstream rootless practice.
 
@@ -25,7 +25,7 @@ Rootless Docker is per-user; the socket at `$XDG_RUNTIME_DIR/docker.sock` is mod
 
 ## Corollary: edge services on the host
 
-Rootless Docker cannot bind ports below 1024 without lowering `net.ipv4.ip_unprivileged_port_start` or layering NAT. Every public Storm service fronts on 80/443 via Caddy, so either we weaken the hardening or we pull edge services to the host. We pull.
+Rootless Docker cannot bind ports below 1024 without lowering `net.ipv4.ip_unprivileged_port_start` or layering NAT. Every public service fronts on 80/443 via Caddy, so either we weaken the hardening or we pull edge services to the host. We pull.
 
 - **Caddy**: `apt install caddy`. The Debian package grants `CAP_NET_BIND_SERVICE` to the binary; systemd unit binds 80/443 directly. Caddyfile at `/etc/caddy/Caddyfile` reverse-proxies to backends on rootless-docker `localhost:<port>`.
 - **fail2ban**: `apt install fail2ban`. Tails `/var/log/caddy/access.log`; banaction is `ufw`. No container exec, no log shipping.

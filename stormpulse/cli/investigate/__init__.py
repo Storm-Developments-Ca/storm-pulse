@@ -1,21 +1,10 @@
 """CLI handler for ``stormpulse investigate`` - one-shot diagnostic case files.
 
-An Investigation runs its checks non-interactively and prints a Case file:
-one Verdict per suspect (CLEARED / IMPLICATED / INCONCLUSIVE) with its
-evidence line, then next moves and named open questions. Guidance lives in
-the report's prose, never in prompts (CONTEXT.md: Investigation, Case
-file, Verdict). Two doors, one engine: core investigations here, each
-Integration's own declared on its descriptor and surfaced as
-``stormpulse <id> investigate <name>``.
-
-No self-escalation: a check that cannot see goes INCONCLUSIVE and names
-the exact command that would supply the evidence (same posture as
-``stormpulse logs``). Every check is split fetch/judge - fetches touch
-the host, judges are pure functions over the fetched text, so the verdict
-logic is testable without a box.
-
-Receipts: the checks here were field-tested hunting the 2026-07-19 alpha
-flap storm; each core investigation's receipt names what it earned.
+A Case file: one Verdict per suspect (CLEARED / IMPLICATED / INCONCLUSIVE)
+with evidence, next moves and open questions; never a prompt (CONTEXT.md).
+Integrations add theirs as ``stormpulse <id> investigate <name>``. No
+self-escalation: a blind check is INCONCLUSIVE and names the command that
+would see. Fetches touch the host; judges are pure over the fetched text.
 """
 
 from __future__ import annotations
@@ -247,10 +236,8 @@ def cmd_investigate(args: argparse.Namespace) -> None:
     if not args.name:
         sys.stdout.write(_list_investigations())
         return
-    # --init authors config; it never runs a probe. The investigation itself
-    # stays one-shot and non-interactive (CONTEXT.md's sealed Investigation
-    # term), so the interactive half lives on this flag and nowhere inside a
-    # case file. Only `deploy` has a subject to author.
+    # --init authors config and never probes; investigations stay one-shot and
+    # non-interactive (CONTEXT.md). Only `deploy` has a subject to author.
     if getattr(args, "init", False):
         if args.name != "deploy":
             print(

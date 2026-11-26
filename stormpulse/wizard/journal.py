@@ -1,18 +1,9 @@
-"""Durable apply journal + wizard-apply lock + crash recovery (P2, CORE-007).
+"""Durable apply journal + wizard-apply lock + crash recovery (CORE-007).
 
-Framework layer. Before each mutation's forward op, the engine appends a journal
-entry - carrying the captured pre-image bytes - and fsyncs it. A crash mid-apply
-therefore leaves a durable, self-describing record under the state area that a
-fresh ``doctor`` process can report and recover from, without the original
-process's memory. On a clean commit or full in-process rollback the journal is
-finalized (removed); its presence at rest means an apply was interrupted.
-
-Recovery restores the file-based kinds (claim_toml / install / systemd unit) in
-reverse order. Provider- and service-manager kinds (caddy, restart) are recorded
-but not auto-recovered out-of-process; they are reported for operator review.
-
-The wizard-apply lock is a per-open-fd ``flock``; it is never held across a call
-that takes the same lock (I11, the P1 self-deadlock hazard).
+Each forward op is preceded by an fsynced entry holding its pre-image, so a
+fresh ``doctor`` can recover a crashed apply; a journal at rest means one was
+interrupted. File kinds restore in reverse; caddy and restart are only reported.
+The per-fd ``flock`` is never held across a call taking it again (I11, deadlock).
 """
 
 from __future__ import annotations
@@ -29,7 +20,7 @@ from pathlib import Path
 
 from stormpulse.wizard.toml_edit import restore_or_remove
 
-_LOCK_TIMEOUT_POLLS = 100  # 100 * 0.1s = 10s, matching the P1 state lock budget
+_LOCK_TIMEOUT_POLLS = 100  # 100 * 0.1s = 10s, matching the loader state lock budget
 
 
 def _wizard_dir(state_dir: Path) -> Path:
@@ -86,7 +77,11 @@ class JournalEntry:
 
     @property
     def pre_image(self) -> bytes | None:
-        return base64.b64decode(self.pre_image_b64) if self.pre_image_b64 is not None else None
+        return (
+            base64.b64decode(self.pre_image_b64)
+            if self.pre_image_b64 is not None
+            else None
+        )
 
 
 class Journal:
@@ -98,7 +93,9 @@ class Journal:
         self._entries: list[JournalEntry] = []
         self._meta: dict[str, object] = {}
 
-    def begin(self, *, agent_id: str, integration_id: str, sdk_api: int, summary: str) -> None:
+    def begin(
+        self, *, agent_id: str, integration_id: str, sdk_api: int, summary: str
+    ) -> None:
         _ensure_dir(self._state_dir)
         self._meta = {
             "agent_id": agent_id,
@@ -154,7 +151,9 @@ class Journal:
                 for e in self._entries
             ],
         }
-        data = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        data = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode(
+            "utf-8"
+        )
         tmp = self._path.with_name(f".{self._path.name}.tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
@@ -213,7 +212,9 @@ def recover(state_dir: Path) -> RecoveryResult | None:
     manual: list[str] = []
     for entry in sorted(entries, key=lambda e: e.index, reverse=True):
         if entry.recover_path is not None:
-            restore_or_remove(Path(entry.recover_path), entry.pre_image, entry.recover_mode or 0o644)
+            restore_or_remove(
+                Path(entry.recover_path), entry.pre_image, entry.recover_mode or 0o644
+            )
             recovered.append(f"{entry.kind}:{entry.target}")
         else:
             manual.append(f"{entry.kind}:{entry.target}")

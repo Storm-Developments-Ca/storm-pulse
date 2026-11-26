@@ -1,4 +1,4 @@
-"""Wizard engine errors (P2, CORE-007 decision 5)."""
+"""Wizard engine errors (CORE-007 decision 5)."""
 
 from __future__ import annotations
 

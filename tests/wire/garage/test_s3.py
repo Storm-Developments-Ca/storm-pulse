@@ -1,13 +1,8 @@
 """The S3 data plane against a real Garage: SigV4, pagination, and the drain.
 
-The agent's S3 client is read-and-delete only, and the delete path is the one
-that destroys customer data. ``tests/garage/test_clear_bucket.py`` proves the
-loop converges against a stateful fake; this file proves it converges against
-Garage, including the parts a fake cannot model (real SigV4 over the wire,
-real pagination, real DeleteObjects batching semantics).
-
-Promoted from the old ``tests/garage/test_s3_integration.py``, which skipped
-itself on four unset env vars and therefore never ran.
+The delete path destroys tenant data. ``test_clear_bucket.py`` proves the
+loop converges on a fake; this proves it on Garage: real SigV4, pagination
+and DeleteObjects batching.
 """
 
 from __future__ import annotations
@@ -186,7 +181,7 @@ async def test_clear_drains_a_real_bucket_and_reports_bytes_freed(
     """The whole purge path against Garage: seed, clear, verify empty.
 
     Twelve objects of known size across multiple list rounds. Asserts the
-    bucket is actually empty afterwards (the customer-visible outcome) and
+    bucket is actually empty afterwards (the owner-visible outcome) and
     that the reported ``bytes_freed`` matches what was seeded exactly, since
     that number rides to the dashboard.
     """
@@ -254,16 +249,9 @@ def test_garage_rejects_a_body_whose_declared_hash_does_not_match(
 ) -> None:
     """A mismatched ``x-amz-content-sha256`` is refused, not silently stored.
 
-    Every signed request the agent sends declares its payload hash, and
-    DeleteObjects is a signed POST carrying a body that names customer
-    objects. This pins that the substrate enforces body integrity rather than
-    trusting the declaration, which is what makes the signature cover the
-    payload and not just the headers.
-
-    Found while mutation-testing the SigV4 path: corrupting the empty-body
-    hash constant survived, because bodyless requests give Garage nothing to
-    cross-check. With a real body it checks, and that is the case that
-    matters.
+    DeleteObjects is a signed POST whose body names tenant objects, so the
+    signature must cover the payload. Only a real body gives Garage something
+    to cross-check, so the empty-body hash constant cannot prove this.
     """
     status = put_object_with_declared_hash(
         wire, bucket.name, "tampered.bin", b"hello", "0" * 64

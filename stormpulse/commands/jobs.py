@@ -213,13 +213,9 @@ class JobManager:
     One instance per active WebSocket connection. Recreated on reconnect.
     """
 
-    # Max jobs whose body (handler + on_success hook) runs at once. Both halves hit
-    # Garage's serialized admin API, so an unbounded burst of concurrent jobs
-    # saturates it - one of the three amplifiers behind the 2026-06-27 incident.
-    # The bound is governed by what that serialized API tolerates, not by anything
-    # an operator tunes, so it is hardcoded (same discipline as the topology
-    # multiple and the targeted-read cap). Acceptance stays unbounded; only
-    # execution is capped (see ``_run``).
+    # Max job bodies (handler + on_success) running at once. Both hit Garage's
+    # serialized admin API, which a burst saturates; that API sets the bound, so
+    # it is hardcoded. Acceptance stays unbounded, only execution is capped.
     MAX_CONCURRENT_JOBS = 6
 
     # Cap accepted quota jobs at one execution wave to bound repeated retries.
@@ -651,13 +647,9 @@ class JobManager:
         ) -> None:
             if self._closing:
                 return
-            # The one place TransferStats is flattened onto the wire. Jobs hand
-            # up a cohesive value; the payload keeps the flat optional fields
-            # the wire contract declares. TransferStats' field names ARE the
-            # wire names, so this spreads rather than restating them four
-            # times (test_transfer_stats_fields_match_the_progress_payload
-            # keeps the two from drifting). No transfer means the payload's
-            # own None defaults stand, which is every non-transfer command.
+            # The one place TransferStats is flattened onto the wire. Its field
+            # names ARE the wire names, so it is spread (a test pins the match);
+            # non-transfer commands keep the payload's None defaults.
             payload = CommandProgressPayload(
                 request_id=request_id,
                 command=command,

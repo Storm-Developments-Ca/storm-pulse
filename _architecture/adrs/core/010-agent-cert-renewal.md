@@ -5,7 +5,7 @@ adr:
   status: "Accepted"
   date: "2026-10-05"
   authors:
-    - "Mathew Storm (maintainer, decisions)"
+    - "Maintainer (decisions)"
     - "Claude (draft)"
   tags: ["security", "transport", "mtls", "certificates", "contract"]
 ---

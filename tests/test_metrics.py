@@ -344,7 +344,7 @@ def _part(device: str, mountpoint: str, fstype: str) -> MagicMock:
 
 @patch("stormpulse.metrics.psutil")
 def test_disks_keep_a_zfs_pool_and_drop_the_noise(mock_psutil: MagicMock) -> None:
-    # montreal-1's shape: ZFS is "nodev", so psutil's default list would hide the pool.
+    # A ZFS host's shape: ZFS is "nodev", so psutil's default list would hide the pool.
     mock_psutil.disk_partitions.return_value = [
         _part("/dev/md0", "/", "ext4"),
         _part("/dev/sda1", "/boot/efi", "vfat"),

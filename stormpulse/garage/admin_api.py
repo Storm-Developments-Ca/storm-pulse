@@ -2,7 +2,7 @@
 
 Callers supply the node-local admin token; keep it off the WebSocket and out
 of the control plane database. Requests authenticate with a Bearer header.
-Resolve Storm's 16-character bucket prefixes before writes: the API requires
+Resolve the control plane's 16-character bucket prefixes before writes: the API requires
 full 64-character IDs, unlike the CLI."""
 
 from __future__ import annotations

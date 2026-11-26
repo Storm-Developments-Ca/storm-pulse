@@ -479,7 +479,7 @@ class TestCaddySyncHandler:
 
     def test_bad_manifest_rejected_before_disk(self, tmp_path: Path) -> None:
         """A malformed manifest is refused before any disk mutation or
-        reload: a Storm-side render bug must not write a partial set."""
+        reload: a control-plane render bug must not write a partial set."""
         cfg = _make_config(tmp_path)
         cfg.drop_in_path.parent.mkdir()
 
@@ -640,7 +640,7 @@ class TestPlanReconcile:
         assert plan.rail_tripped is False
 
     def test_mass_delete_trips_rail(self) -> None:
-        # Reference is the on-disk set, NOT a count Storm sends: three files
+        # Reference is the on-disk set, NOT a count the control plane sends: three files
         # on disk, a manifest naming one, means two would be deleted.
         plan = _plan_reconcile(
             tenants={"aaaa": "x\n"},
@@ -697,10 +697,8 @@ class TestPlanReconcile:
         assert "site-bbbb.caddy" in plan.skipped_deletes
 
 
-# ---------------------------------------------------------------------------
-# The delete rail end to end - the required regression. A suspicious
-# mass-delete trips a named failure and leaves the files serving.
-# ---------------------------------------------------------------------------
+# --- The delete rail end to end: a suspicious mass-delete trips a named
+# failure and leaves the files serving.
 
 
 class TestDeleteRailHandler:
@@ -850,11 +848,8 @@ class TestReadAndAbsolutizeImports:
         assert result == content
 
     def test_snippet_import_not_absolutized(self, tmp_path: Path) -> None:
-        # Regression, 2026-06-11: `import security-headers` references
-        # the `(security-headers)` snippet, not a file. Absolutising it
-        # made Caddy 400 every /load against the hardened prod
-        # Caddyfile ("File to import not found"), so fragments landed
-        # on disk but never served until an operator restart.
+        # `import security-headers` names a snippet, not a file; absolutising
+        # it made Caddy 400 every /load, so fragments landed but never served.
         path = tmp_path / "Caddyfile"
         path.write_text(
             "(security-headers) {\n"
@@ -902,11 +897,8 @@ class TestReadAndAbsolutizeImports:
         assert result == ""
 
 
-# ---------------------------------------------------------------------------
-# Integration: real http.server in a thread.
-# Belt-and-suspenders on the mocked tests above - confirms URL routing,
-# content-type, and body encoding survive a real socket round-trip.
-# ---------------------------------------------------------------------------
+# --- Integration: a real http.server in a thread proves routing, content-type
+# and body encoding survive a real socket round-trip.
 
 
 class _CaddyAdminStub(BaseHTTPRequestHandler):

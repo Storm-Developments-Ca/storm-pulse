@@ -12,21 +12,10 @@
 # Function 11 opening baseline (2026-09-29): lines inside long comments and
 # docstrings that point at another repository. Each leaves when its file is
 # rewritten to describe the behaviour instead. Only shrinks.
-stormpulse/garage/bucket_resolver.py:6 points at another repository; describe it, the far end is 'the control plane'
-stormpulse/garage/bucket_resolver.py:55 points at another repository; describe it, the far end is 'the control plane'
-stormpulse/garage/bucket_resolver.py:80 points at another repository; describe it, the far end is 'the control plane'
-stormpulse/garage/commands/jobs.py:158 points at another repository; describe it, the far end is 'the control plane'
-stormpulse/garage/commands/jobs.py:726 points at another repository; describe it, the far end is 'the control plane'
-stormpulse/garage/jobs/attach_account_key.py:9 points at another repository; describe it, the far end is 'the control plane'
-stormpulse/garage/jobs/set_account_key_capability.py:3 points at another repository; describe it, the far end is 'the control plane'
-stormpulse/garage/jobs/set_quota.py:3 points at another repository; describe it, the far end is 'the control plane'
-tests/caddy/test_cert_status.py:93 points at another repository; describe it, the far end is 'the control plane'
-tests/garage/test_bucket_resolver.py:6 points at another repository; describe it, the far end is 'the control plane'
-tests/garage/test_detach_account_key.py:5 points at another repository; describe it, the far end is 'the control plane'
 # Function 15: bytes already on disk under a digest; each moves to canonical_json with its own migration.
 stormpulse/integrations/external/layout.py:76 spells its own compact JSON; use canonical_json
-stormpulse/wizard/journal.py:157 spells its own compact JSON; use canonical_json
-stormpulse/wizard/receipt.py:56 spells its own compact JSON; use canonical_json
+stormpulse/wizard/receipt.py:55 spells its own compact JSON; use canonical_json
+stormpulse/wizard/journal.py:154 spells its own compact JSON; use canonical_json
 # Function 9 unit check (CORE-011 d3): numeric message fields with no unit in the name.
 # Each leaves when the field is renamed with its unit, a wire change the far end moves with.
 messages: numeric field MetricsPayload.load_avg_1m carries no unit in its name (_bytes, _gb, _mb, _ms, _percent, _seconds) and is not a count; rename it

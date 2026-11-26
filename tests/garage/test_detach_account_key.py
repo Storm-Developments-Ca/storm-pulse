@@ -1,16 +1,9 @@
 """Tests for stormpulse.garage.jobs.detach_account_key.
 
-Detach one account key's grant from a single bucket: deny
-read/write/owner, drop the local alias, then read the key back and confirm the
-bucket is gone from its grant list. The contract the website relay depends on:
-
-  - deny ok + read-back grant-absent      -> success, confirmed_detached=True
-  - deny fails                            -> failure, no read-back
-  - deny ok but read-back still granted   -> failure (the deny did not take)
-  - alias drop fails but grant confirmed gone -> success, manual_cleanup flagged
-
-As in the other migrated handlers, we patch ``admin_api`` and assert on the
-recorded calls.
+The control plane's contract: deny ok + grant absent -> confirmed_detached;
+deny fails -> failure, no read-back; still granted after deny -> failure;
+alias drop fails but grant gone -> success with manual_cleanup flagged.
+Patches ``admin_api`` and asserts on the recorded calls.
 """
 
 from __future__ import annotations
@@ -35,7 +28,9 @@ _ALIAS = "media"
 
 def _make_config(*, configured: bool = True) -> GarageConfig:
     return GarageConfig(
-        enabled=True, container_name="garaged", garage_binary="/garage",
+        enabled=True,
+        container_name="garaged",
+        garage_binary="/garage",
         docker_binary="/usr/bin/docker",
         config_path=Path("/opt/garage/garage.toml"),
         admin_url="http://127.0.0.1:3903" if configured else "",
@@ -83,7 +78,9 @@ async def _run(fake: _FakeAdmin, *, config: GarageConfig | None = None) -> JobOu
     return await run_detach_account_key(
         progress=_ProgressRecorder(),
         garage_config=config or _make_config(),
-        bucket_id=_BUCKET, account_key_id=_KEY, local_alias=_ALIAS,
+        bucket_id=_BUCKET,
+        account_key_id=_KEY,
+        local_alias=_ALIAS,
     )
 
 
@@ -97,7 +94,9 @@ async def test_happy_path_grant_absent(monkeypatch: pytest.MonkeyPatch) -> None:
     assert outcome.extras["alias_removed"] is True
     assert outcome.extras["manual_cleanup_required"] == []
     assert fake.calls == [
-        "deny_bucket_key", "remove_bucket_alias_local", "get_key_info",
+        "deny_bucket_key",
+        "remove_bucket_alias_local",
+        "get_key_info",
     ]
 
 
@@ -109,9 +108,18 @@ async def test_readback_bucket_present_no_perms_is_absent(
     # that is still grant-absent.
     fake = _install(monkeypatch)
     fake.key_info = (
-        {"buckets": [{"id": _FULL, "permissions": {
-            "read": False, "write": False, "owner": False,
-        }}]},
+        {
+            "buckets": [
+                {
+                    "id": _FULL,
+                    "permissions": {
+                        "read": False,
+                        "write": False,
+                        "owner": False,
+                    },
+                }
+            ]
+        },
         "",
     )
     outcome = await _run(fake)
@@ -125,9 +133,18 @@ async def test_readback_still_granted_fails(
 ) -> None:
     fake = _install(monkeypatch)
     fake.key_info = (
-        {"buckets": [{"id": _FULL, "permissions": {
-            "read": True, "write": True, "owner": True,
-        }}]},
+        {
+            "buckets": [
+                {
+                    "id": _FULL,
+                    "permissions": {
+                        "read": True,
+                        "write": True,
+                        "owner": True,
+                    },
+                }
+            ]
+        },
         "",
     )
     outcome = await _run(fake)
@@ -187,9 +204,21 @@ async def test_unconfigured_admin_fails_loud(
 def test_factory_requires_all_params() -> None:
     cfg = _make_config()
     assert make_detach_account_key_handler(cfg, {}) is None
-    assert make_detach_account_key_handler(
-        cfg, {"bucket_id": _BUCKET, "account_key_id": _KEY},
-    ) is None
-    assert make_detach_account_key_handler(cfg, {
-        "bucket_id": _BUCKET, "account_key_id": _KEY, "local_alias": _ALIAS,
-    }) is not None
+    assert (
+        make_detach_account_key_handler(
+            cfg,
+            {"bucket_id": _BUCKET, "account_key_id": _KEY},
+        )
+        is None
+    )
+    assert (
+        make_detach_account_key_handler(
+            cfg,
+            {
+                "bucket_id": _BUCKET,
+                "account_key_id": _KEY,
+                "local_alias": _ALIAS,
+            },
+        )
+        is not None
+    )

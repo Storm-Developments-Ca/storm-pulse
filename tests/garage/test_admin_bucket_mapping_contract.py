@@ -1,20 +1,13 @@
-"""Schema-drift contract test for the admin-API bucket mapping (ADR garage/001).
+"""Schema-drift contract for the admin-API bucket mapping (ADR garage/001).
 
-After moving bucket reads from CLI text to admin-API JSON, the new fragility is
-the *field contract* with Garage v2: `_bucket_from_admin_info` reads `bytes`,
-`objects`, `quotas.maxSize`, `keys[].accessKeyId`, etc. by exact name. If a Garage
-upgrade renames or restructures one, our defensive `.get()` silently degrades to
-zero - wrong customer data, no error. This pins a full, realistic
-`GetBucketInfoResponse` (the v2.3.0 OpenAPI shape) as a golden fixture and asserts
-both the mapping and the presence of every depended-on field path.
-
-To make this a true golden file, replace ``GOLDEN`` with a real response captured
-from the live node:
-    curl -s -H "Authorization: Bearer $TOKEN" \
-      "http://127.0.0.1:3903/v2/GetBucketInfo?id=<full-id>" | python -m json.tool
-If a future Garage version changes the shape, re-capturing surfaces the diff and
-this test fails until the mapping is updated.
+``_bucket_from_admin_info`` reads Garage v2 fields by exact name, and its
+defensive ``.get()`` turns a renamed field into silent zeros. This pins a
+v2.3.0 ``GetBucketInfoResponse`` as a golden fixture and asserts the mapping
+plus every depended-on path. Re-capture ``GOLDEN`` from a live node with
+``curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:3903/v2/GetBucketInfo?id=<id>``
+after a Garage upgrade; a shape change then fails here.
 """
+
 from __future__ import annotations
 
 from typing import Any

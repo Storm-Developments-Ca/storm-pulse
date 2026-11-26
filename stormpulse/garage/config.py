@@ -27,10 +27,9 @@ class GarageConfig:
     garage_binary: str
     docker_binary: str
     config_path: Path
-    # Garage admin HTTP API (port 3903). Optional: empty when not configured,
-    # in which case admin-API-backed commands (set-quota) fail loudly rather
-    # than silently. admin_token is the resolved Bearer token (a node secret,
-    # never sent over the wire), read inline or from admin_token_file.
+    # Garage admin HTTP API (port 3903). Empty means admin-API commands fail
+    # loudly. admin_token is the resolved Bearer token (node secret, never sent
+    # over the wire), read inline or from admin_token_file.
     admin_url: str = ""
     admin_token: str = ""
     # Absolute path of a file where another process on this box names bucket

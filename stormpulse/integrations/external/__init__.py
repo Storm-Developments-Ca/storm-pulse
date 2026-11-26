@@ -1,13 +1,8 @@
-"""P1 external integration loader (CORE-007).
+"""External integration loader (CORE-007).
 
-Declarative inspection, publisher trust, package identity, immutable
-installation, and diagnostics for operator-sealed private integrations. This
-subpackage **never imports or executes external package code** and grants no
-capability; it proves that bytes, signer, and installed artifact can be
-identified repeatably and recovered safely before a later stage adds execution
-authority.
-
-Framework layer (CORE-000): standard library plus ``cryptography`` only.
+Inspection, publisher trust, package identity, immutable install and
+diagnostics for operator-sealed integrations. Only ``loader.py`` executes
+package code. Framework layer (CORE-000): stdlib plus ``cryptography``.
 """
 
 from __future__ import annotations

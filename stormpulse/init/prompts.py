@@ -42,13 +42,9 @@ UUID_RE = re.compile(
 def _read_existing_pulse_token(config_path: Path | None) -> str | None:
     """Return the previously-configured pulse token, if any.
 
-    On re-runs of ``stormpulse init`` the token rarely changes but the
-    operator otherwise has to dig it out of the dashboard and retype it
-    every time. We read ``[agent].pulse_token`` from a prior config and
-    validate it against ``UUID_RE`` -- a stale or hand-edited token
-    that wouldn't pass the prompt's validation either is skipped so
-    the operator isn't fooled into pressing Enter on a broken default.
-    Returns None on any failure; the caller falls back to no default.
+    Reads ``[agent].pulse_token`` for the re-run default; a value failing
+    ``UUID_RE`` is skipped so Enter never accepts a broken default. None on
+    any failure.
     """
     if config_path is None or not config_path.is_file():
         return None
@@ -99,24 +95,9 @@ def prompt_dashboard_url(default: str | None = None) -> str:
 def prompt_project_dir() -> Path:
     """Prompt for the project directory; resolve missing or unowned paths.
 
-    Fresh-box workflow: the operator is often installing the agent
-    before the project itself exists, or just after ``sudo mkdir``'d
-    the dir without remembering to chown it. Re-prompting silently
-    made them drop the wizard and start over.
-
-    Three branches:
-
-    - Path exists and is writable → return it.
-    - Path exists but is *not* writable (e.g. ``sudo mkdir`` without
-      chown) → print ``sudo chown -R $USER:$USER <path>`` and a
-      Press-Enter-to-retry prompt defaulting to the same path.
-    - Path doesn't exist → check the deepest existing ancestor.
-      Writable → ``Create it? [Y/n]`` → ``mkdir -p`` + report owner.
-      Not writable → print ``sudo mkdir -p ... && sudo chown ...``
-      and the same Press-Enter retry.
-
-    Never escalates -- no subprocess sudo, no password capture. The
-    agent's privilege surface stays at zero.
+    Writable: returned. Unwritable: prints the ``sudo chown`` to run, then
+    Press-Enter to retry. Missing: offers ``mkdir -p`` if the nearest ancestor
+    is writable, else prints the sudo commands. Never escalates itself.
     """
     value = prompt("Project directory", default=str(Path.cwd()))
     while True:
@@ -124,11 +105,8 @@ def prompt_project_dir() -> Path:
         if p.is_dir():
             if os.access(p, os.W_OK):
                 return p.resolve()
-            # Exists but the operator can't write to it. Downstream
-            # steps (scaffold compose, write systemd unit drop-in,
-            # etc.) all assume project_dir is theirs. Catch it here
-            # with the same chown + Press-Enter pattern used for
-            # missing dirs -- consistent UX, no escalation.
+            # Unwritable: later steps assume project_dir is theirs, so
+            # print the chown and retry, as for missing dirs.
             print(
                 f"  Directory {value} exists but is not writable by you.",
                 file=sys.stderr,
@@ -175,14 +153,9 @@ def prompt_project_dir() -> Path:
 def prompt_compose_file(project_dir: Path) -> Path:
     """Auto-detect compose files, let user pick or enter manually.
 
-    On a fresh agent-first install, the compose file often doesn't
-    exist yet (the operator is wiring the agent before installing the
-    project's docker stack). When ``detect_compose_files`` returns
-    nothing and the project dir is writable, we offer to scaffold a
-    placeholder with one service block so the wizard can finish.
-    The placeholder uses ``image: placeholder:latest`` -- a
-    deliberately non-resolvable image so ``docker compose up`` fails
-    loudly until the operator replaces it.
+    With none found and a writable dir, offers a placeholder so the wizard
+    can finish; its ``image: placeholder:latest`` never resolves, so
+    ``docker compose up`` fails loudly until replaced.
     """
     found = detect_compose_files(project_dir)
     if len(found) == 1:

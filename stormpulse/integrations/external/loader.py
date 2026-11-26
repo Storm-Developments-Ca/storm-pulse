@@ -1,19 +1,10 @@
 """The runtime loader: the ONE module in this subpackage that executes sealed
 package code (CORE-007).
 
-Everything else under ``integrations/external/`` is no-execution (Fn7); this
-module is the sanctioned executor. It imports a sealed, active-granted adapter
-from its immutable content-addressed tree through a scoped ``MetaPathFinder``
-(never ``sys.path`` - D1), after re-hashing the tree against the sealed digest.
-
-It returns the loaded ``SdkIntegration`` objects and their grants. Translating
-them into the internal registry contract happens in the Entry layer, not here:
-translating a command handler constructs a ``commands.jobs.JobOutcome``, and the
-CORE-000 four-layer topology forbids ``integrations/`` from importing
-``commands/``.
-
-Per-adapter failures are isolated: one bad package soft-disables itself and
-never blocks the others or the agent.
+Re-hashes the sealed tree, then imports through a scoped ``MetaPathFinder``,
+never ``sys.path`` (D1). Translation to the registry lives in the Entry layer,
+since ``integrations/`` may not import ``commands/`` (CORE-000). One bad
+package soft-disables itself only.
 """
 
 from __future__ import annotations

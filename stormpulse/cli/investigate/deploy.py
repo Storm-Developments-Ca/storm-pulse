@@ -1,23 +1,8 @@
 """The deploy investigation: is this thing actually deployed on this node.
 
-ADR CORE-009. The one fact a node structurally cannot volunteer is its own
-absence: a box with no guard has no guard to speak, and residue in a directory
-nobody expected has nothing that reports it. Every other investigation here
-explains a system that is running; this one answers whether one exists.
-
-Observe, do not judge the expectation. The node reports what it sees - this
-unit exists in the user manager, this port has no listener, this binary sits at
-this path with this mtime. Whether that is what the box was supposed to be is
-the control plane's comparison (CORE-009 decision 2). The fetch/judge split is
-unchanged and is a different axis: fetches touch the host, judges are pure
-functions over fetched text, so every verdict below is testable with string
-fixtures and no box.
-
-Receipt, 2026-09-07: the firm hand-assembled this battery over SSH to settle
-whether a guard runs on alpha, burned two rounds on pgrep self-match artifacts,
-and found a guard binary at /home/storm/buckets-guard/storm-buckets-guard while
-every install site in the repo named /home/storm/guard. The 2026-08-26
-measurement had checked a path that has never existed on that box.
+CORE-009. A node cannot volunteer its own absence, so this asks. It reports
+what it sees (units, listeners, binaries, mtimes); whether that matches intent
+is the control plane's call (decision 2). Judges are pure over fetched text.
 """
 
 from __future__ import annotations
@@ -82,16 +67,9 @@ class Artifact:
 class Fetched:
     """Command output, and whether the byte cap cut it.
 
-    Truncation is never silent (`stormpulse/events.py`). A judge handed a cut
-    buffer cannot tell a real absence from a lost tail, and this investigation
-    exists to be trusted about absence, so the flag rides with the text
-    instead of being discarded at the cap.
-
-    The rule every caller applies, and the reason the flag alone is enough:
-    **a positive sighting survives truncation, an absence does not.** A cut
-    buffer cannot manufacture a `LoadState=loaded` or a listening socket, so
-    finding one is still evidence. Not finding one, in text known to be
-    incomplete, is INCONCLUSIVE and never IMPLICATED.
+    A cut buffer cannot tell absence from a lost tail. Rule: **a sighting
+    survives truncation, an absence does not.** Not finding something in
+    truncated text is INCONCLUSIVE, never IMPLICATED.
     """
 
     text: str
@@ -141,18 +119,9 @@ def judge_processes(
 ) -> tuple[ProcessSighting, ...]:
     """Matching processes, with this probe's own family suppressed.
 
-    CORE-009 decision 7: self-match is the contract's problem, not the
-    caller's. Two rules, and the smoke run on 2026-09-07 earned both by
-    reporting CLEARED on a box carrying no such process at all.
-
-    - **Suppress the probe's own pid, its process group, AND its ancestry.**
-      Group alone is not enough: the harness or shell that launched the probe
-      often sits in a different group while carrying the subject's name in its
-      own command line, so it matched its own search string one level up.
-    - **Match the PROGRAM, not the command line.** ``needle in args`` makes
-      every process that merely mentions a path a sighting - a log path, a
-      working directory, an editor with the file open. The question is whether
-      the subject is RUNNING here, so the test is argv[0]'s basename.
+    CORE-009 decision 7. Suppresses own pid, process group AND ancestry: the
+    launching shell can carry the subject's name in another group. Matches
+    argv[0]'s basename, not the command line, which any mention would match.
     """
     sightings: list[ProcessSighting] = []
     for line in ps_text.splitlines():
@@ -252,10 +221,7 @@ def is_within(candidate: Path, root: Path) -> bool:
     return candidate == root or root in candidate.parents
 
 
-# ---------------------------------------------------------------------------
-# The bounded walk: a fetch, but its bounds are the refusal, so they are
-# written to be exercised against a fixture tree with no host involved.
-# ---------------------------------------------------------------------------
+# --- The bounded walk: its bounds are the refusal, testable on a fixture tree.
 
 
 def walk_artifacts(
@@ -267,22 +233,10 @@ def walk_artifacts(
 ) -> Walk:
     """Find files whose name contains ``needle``, inside the roots, bounded.
 
-    Three bounds, all of them the point (CORE-009 decision 4):
-
-    - **Root allowlist.** Nothing outside ``roots`` is ever opened. Directory
-      symlinks are not followed, and a resolved path that escapes its root is
-      dropped rather than reported: a symlink is the cheapest way to turn a
-      declared bound into no bound at all.
-    - **Depth cap.** Relative to each root, so a shallow root cannot be
-      widened by a deep one.
-    - **Result cap.** A pathological tree cannot turn a case file into a
-      directory listing. When it fires the walk says so: `Walk.capped` is the
-      difference between "nothing else is there" and "I stopped looking", and
-      only the first of those may become a CLEARED.
-
-    The cost of the bound is real and named in the ADR: residue in a root
-    nobody thought to name is not found here, and the caller reports
-    INCONCLUSIVE with the ``find`` an operator would run by hand.
+    Bounds (CORE-009 decision 4): only ``roots``, no directory symlinks, and
+    paths escaping a root are dropped; depth is capped per root; results are
+    capped and `Walk.capped` says so, since "stopped looking" is never CLEARED.
+    Residue outside the roots is not found; the caller reports INCONCLUSIVE.
     """
     out: list[Artifact] = []
     for root in roots:
@@ -297,12 +251,14 @@ def walk_artifacts(
                 stat = path.lstat()
             except OSError:
                 continue
-            out.append(Artifact(
-                path=path,
-                size=stat.st_size,
-                mtime=datetime.fromtimestamp(stat.st_mtime),
-                inside_expected_root=is_within(path, expected_root),
-            ))
+            out.append(
+                Artifact(
+                    path=path,
+                    size=stat.st_size,
+                    mtime=datetime.fromtimestamp(stat.st_mtime),
+                    inside_expected_root=is_within(path, expected_root),
+                )
+            )
     return Walk(artifacts=tuple(out), capped=False)
 
 
@@ -334,10 +290,7 @@ def _walk_bounded(root: Path, max_depth: int) -> Iterator[tuple[Path, int]]:
             yield path, depth + 1
 
 
-# ---------------------------------------------------------------------------
-# Fetches: the part that touches the box. Thin, because the thinking above
-# already happened.
-# ---------------------------------------------------------------------------
+# --- Fetches: the part that touches the box, thin by design.
 
 _UNIT_PROPERTIES = "LoadState,ActiveState,FragmentPath"
 
@@ -372,7 +325,9 @@ def _fetch_unit(manager: str, unit: str, max_bytes: int) -> Fetched | None:
 
 
 def _fetch_processes(max_bytes: int) -> Fetched | None:
-    return _bounded(run_evidence(["ps", "-eo", "pid,pgid,args", "--no-headers"]), max_bytes)
+    return _bounded(
+        run_evidence(["ps", "-eo", "pid,pgid,args", "--no-headers"]), max_bytes
+    )
 
 
 def _fetch_listeners(max_bytes: int) -> Fetched | None:
@@ -387,19 +342,10 @@ def _fetch_listeners(max_bytes: int) -> Fetched | None:
 def contributed_subjects(cfg: object) -> tuple[object, ...]:
     """Deploy subjects declared by the Integrations this node has ENABLED.
 
-    CORE-009 decision 10: a node that runs an Integration should not be
-    hand-told a fact it already knows about itself. The descriptor supplies the
-    default; the node's own table still overrides it field by field, which is
-    why this returns subjects rather than finished probes.
-
-    Enabled is the gate, not merely configured. Probing for a thing whose
-    integration is switched off would manufacture IMPLICATED rows about
-    something the operator deliberately does not run, and a board that cries
-    about a subject nobody asked for teaches the operator to stop reading it.
-
-    A descriptor that raises is skipped with a warning, never fatal: this feeds
-    a diagnostic, and one bad package may not take `investigate deploy` down for
-    every other subject on the box.
+    CORE-009 decision 10. Returns subjects, not probes, so the node's table can
+    override field by field. Disabled integrations are skipped (no IMPLICATED
+    rows for what the operator chose not to run); a raising descriptor is
+    skipped with a warning.
     """
     import stormpulse.agent.integrations_manifest  # noqa: F401  (registers Integrations)
     from stormpulse.integrations import registered_integrations
@@ -420,7 +366,9 @@ def contributed_subjects(cfg: object) -> tuple[object, ...]:
             logger.warning(
                 "Integration %s could not contribute deploy subjects: %s. Its "
                 "subjects are absent; anything the node declares itself is "
-                "unaffected.", integ.id, exc,
+                "unaffected.",
+                integ.id,
+                exc,
             )
     return tuple(out)
 
@@ -437,35 +385,43 @@ def run_deploy(args: argparse.Namespace, window: Window) -> CaseFile:
     try:
         cfg = load_config(Path(args.config))
         probes = merge_deploy_probes(
-            cfg.deploy_probe_tables, contributed_subjects(cfg),
+            cfg.deploy_probe_tables,
+            contributed_subjects(cfg),
         )
     except ConfigError as exc:
         return make_case(
-            "deploy", window,
-            [SuspectReport(
-                suspect="node-local probe config",
-                verdict=Verdict.INCONCLUSIVE,
-                evidence=f"Config unreadable: {exc}",
-                detail="Every parameter this investigation uses resolves from "
-                       "the node's own config and from nowhere else, so an "
-                       "unreadable config means there is nothing to look for.",
-                remedy=f"stormpulse config check --config {args.config}",
-            )],
-            [], [],
+            "deploy",
+            window,
+            [
+                SuspectReport(
+                    suspect="node-local probe config",
+                    verdict=Verdict.INCONCLUSIVE,
+                    evidence=f"Config unreadable: {exc}",
+                    detail="Every parameter this investigation uses resolves from "
+                    "the node's own config and from nowhere else, so an "
+                    "unreadable config means there is nothing to look for.",
+                    remedy=f"stormpulse config check --config {args.config}",
+                )
+            ],
+            [],
+            [],
         )
 
     if not probes:
         return make_case(
-            "deploy", window,
-            [SuspectReport(
-                suspect="node-local probe config",
-                verdict=Verdict.INCONCLUSIVE,
-                evidence=f"No [investigate.deploy.<subject>] section in {args.config}.",
-                detail="A node with nothing declared reports INCONCLUSIVE, "
-                       "never CLEARED: silence about a subject is not evidence "
-                       "that the subject is absent.",
-                remedy=f"$EDITOR {args.config}  # add [investigate.deploy.<subject>]",
-            )],
+            "deploy",
+            window,
+            [
+                SuspectReport(
+                    suspect="node-local probe config",
+                    verdict=Verdict.INCONCLUSIVE,
+                    evidence=f"No [investigate.deploy.<subject>] section in {args.config}.",
+                    detail="A node with nothing declared reports INCONCLUSIVE, "
+                    "never CLEARED: silence about a subject is not evidence "
+                    "that the subject is absent.",
+                    remedy=f"$EDITOR {args.config}  # add [investigate.deploy.<subject>]",
+                )
+            ],
             ["Declare what this node is supposed to be carrying, then re-run."],
             [],
         )
@@ -482,7 +438,9 @@ def run_deploy(args: argparse.Namespace, window: Window) -> CaseFile:
 
 
 def _report_units(
-    subject: str, probe: DeployProbeConfig, reports: list[SuspectReport],
+    subject: str,
+    probe: DeployProbeConfig,
+    reports: list[SuspectReport],
 ) -> None:
     """Both managers, every time, never one.
 
@@ -506,66 +464,77 @@ def _report_units(
         installed = [s for s in states if s.installed]
         blind = unreadable + cut
         if not states:
-            reports.append(SuspectReport(
-                suspect=f"{subject}: unit {unit} not installed",
-                verdict=Verdict.INCONCLUSIVE,
-                evidence="Neither systemd manager could be read: "
-                         f"{', '.join(unreadable) or 'none'} unavailable, "
-                         f"{', '.join(cut) or 'none'} cut at the byte cap.",
-                remedy=f"systemctl show {unit} --property={_UNIT_PROPERTIES}",
-            ))
+            reports.append(
+                SuspectReport(
+                    suspect=f"{subject}: unit {unit} not installed",
+                    verdict=Verdict.INCONCLUSIVE,
+                    evidence="Neither systemd manager could be read: "
+                    f"{', '.join(unreadable) or 'none'} unavailable, "
+                    f"{', '.join(cut) or 'none'} cut at the byte cap.",
+                    remedy=f"systemctl show {unit} --property={_UNIT_PROPERTIES}",
+                )
+            )
             continue
         if not installed:
             managers = " and ".join(s.manager for s in states)
             if blind:
                 # An absence read from a partial survey is not an absence.
-                reports.append(SuspectReport(
-                    suspect=f"{subject}: unit {unit} not installed",
-                    verdict=Verdict.INCONCLUSIVE,
-                    evidence=f"LoadState=not-found in the {managers} manager, "
-                             f"but {' and '.join(blind)} could not be read "
-                             f"({', '.join(cut)} cut at the byte cap)."
-                             if cut else
-                             f"LoadState=not-found in the {managers} manager, "
-                             f"but {' and '.join(blind)} could not be read.",
-                    detail="One manager answering not-found while the other "
-                           "went unread is not evidence that no unit exists.",
-                    remedy=f"systemctl --user show {unit} "
-                           f"--property={_UNIT_PROPERTIES}",
-                ))
+                reports.append(
+                    SuspectReport(
+                        suspect=f"{subject}: unit {unit} not installed",
+                        verdict=Verdict.INCONCLUSIVE,
+                        evidence=f"LoadState=not-found in the {managers} manager, "
+                        f"but {' and '.join(blind)} could not be read "
+                        f"({', '.join(cut)} cut at the byte cap)."
+                        if cut
+                        else f"LoadState=not-found in the {managers} manager, "
+                        f"but {' and '.join(blind)} could not be read.",
+                        detail="One manager answering not-found while the other "
+                        "went unread is not evidence that no unit exists.",
+                        remedy=f"systemctl --user show {unit} "
+                        f"--property={_UNIT_PROPERTIES}",
+                    )
+                )
                 continue
-            reports.append(SuspectReport(
-                suspect=f"{subject}: unit {unit} not installed",
-                verdict=Verdict.IMPLICATED,
-                evidence=f"LoadState=not-found in the {managers} manager.",
-                detail="No unit means nothing supervises this subject on this "
-                       "box, whatever else is on disk.",
-            ))
+            reports.append(
+                SuspectReport(
+                    suspect=f"{subject}: unit {unit} not installed",
+                    verdict=Verdict.IMPLICATED,
+                    evidence=f"LoadState=not-found in the {managers} manager.",
+                    detail="No unit means nothing supervises this subject on this "
+                    "box, whatever else is on disk.",
+                )
+            )
             continue
 
         state = installed[0]
-        reports.append(SuspectReport(
-            suspect=f"{subject}: unit {unit} not installed",
-            verdict=Verdict.CLEARED,
-            evidence=f"{state.manager} manager: LoadState={state.load_state}, "
-                     f"FragmentPath={state.fragment_path or '(none)'}.",
-        ))
+        reports.append(
+            SuspectReport(
+                suspect=f"{subject}: unit {unit} not installed",
+                verdict=Verdict.CLEARED,
+                evidence=f"{state.manager} manager: LoadState={state.load_state}, "
+                f"FragmentPath={state.fragment_path or '(none)'}.",
+            )
+        )
         running = [s for s in installed if s.running]
-        reports.append(SuspectReport(
-            suspect=f"{subject}: unit {unit} installed but not running",
-            verdict=Verdict.CLEARED if running else Verdict.IMPLICATED,
-            evidence=(
-                f"ActiveState={running[0].active_state} in the "
-                f"{running[0].manager} manager."
-                if running else
-                f"ActiveState={state.active_state} in the {state.manager} manager."
-            ),
-            remedy=(
-                "" if running else
-                f"systemctl{' --user' if state.manager == 'user' else ''} "
-                f"status {unit} --no-pager"
-            ),
-        ))
+        reports.append(
+            SuspectReport(
+                suspect=f"{subject}: unit {unit} installed but not running",
+                verdict=Verdict.CLEARED if running else Verdict.IMPLICATED,
+                evidence=(
+                    f"ActiveState={running[0].active_state} in the "
+                    f"{running[0].manager} manager."
+                    if running
+                    else f"ActiveState={state.active_state} in the {state.manager} manager."
+                ),
+                remedy=(
+                    ""
+                    if running
+                    else f"systemctl{' --user' if state.manager == 'user' else ''} "
+                    f"status {unit} --no-pager"
+                ),
+            )
+        )
 
 
 def _report_processes(
@@ -577,83 +546,101 @@ def _report_processes(
 ) -> None:
     fetched = _fetch_processes(probe.max_bytes)
     if fetched is None:
-        reports.append(SuspectReport(
-            suspect=f"{subject}: no process on the box",
-            verdict=Verdict.INCONCLUSIVE,
-            evidence="`ps` unavailable.",
-            remedy=f"ps -eo pid,pgid,args | grep {subject}",
-        ))
+        reports.append(
+            SuspectReport(
+                suspect=f"{subject}: no process on the box",
+                verdict=Verdict.INCONCLUSIVE,
+                evidence="`ps` unavailable.",
+                remedy=f"ps -eo pid,pgid,args | grep {subject}",
+            )
+        )
         return
     sightings = judge_processes(fetched.text, subject, exclude_pids, self_pgid)
     if sightings:
         # A sighting stands whether or not the tail was cut: a truncated
         # buffer cannot invent a process.
         first = sightings[0]
-        reports.append(SuspectReport(
-            suspect=f"{subject}: no process on the box",
-            verdict=Verdict.CLEARED,
-            evidence=f"{len(sightings)} process(es); pid {first.pid}: "
-                     f"{first.args[:120]}",
-        ))
+        reports.append(
+            SuspectReport(
+                suspect=f"{subject}: no process on the box",
+                verdict=Verdict.CLEARED,
+                evidence=f"{len(sightings)} process(es); pid {first.pid}: "
+                f"{first.args[:120]}",
+            )
+        )
     elif fetched.truncated:
-        reports.append(SuspectReport(
-            suspect=f"{subject}: no process on the box",
-            verdict=Verdict.INCONCLUSIVE,
-            evidence=f"`ps` output was cut at {probe.max_bytes} bytes before "
-                     "the end, so the process list read here is partial.",
-            detail="No match was found in what was read. On a box with enough "
-                   "processes to pass the cap, that is a statement about the "
-                   "buffer and not about the box.",
-            remedy=f"ps -eo pid,pgid,args | grep {subject}",
-        ))
+        reports.append(
+            SuspectReport(
+                suspect=f"{subject}: no process on the box",
+                verdict=Verdict.INCONCLUSIVE,
+                evidence=f"`ps` output was cut at {probe.max_bytes} bytes before "
+                "the end, so the process list read here is partial.",
+                detail="No match was found in what was read. On a box with enough "
+                "processes to pass the cap, that is a statement about the "
+                "buffer and not about the box.",
+                remedy=f"ps -eo pid,pgid,args | grep {subject}",
+            )
+        )
     else:
-        reports.append(SuspectReport(
-            suspect=f"{subject}: no process on the box",
-            verdict=Verdict.IMPLICATED,
-            evidence="No process whose program name matches, with this "
-                     "probe's own pid, process group and ancestry excluded.",
-        ))
+        reports.append(
+            SuspectReport(
+                suspect=f"{subject}: no process on the box",
+                verdict=Verdict.IMPLICATED,
+                evidence="No process whose program name matches, with this "
+                "probe's own pid, process group and ancestry excluded.",
+            )
+        )
 
 
 def _report_listeners(
-    subject: str, probe: DeployProbeConfig, reports: list[SuspectReport],
+    subject: str,
+    probe: DeployProbeConfig,
+    reports: list[SuspectReport],
 ) -> None:
     if not probe.ports:
         return
     fetched = _fetch_listeners(probe.max_bytes)
     if fetched is None:
-        reports.append(SuspectReport(
-            suspect=f"{subject}: configured ports not listening",
-            verdict=Verdict.INCONCLUSIVE,
-            evidence="`ss` unavailable.",
-            remedy="ss -lntup",
-        ))
+        reports.append(
+            SuspectReport(
+                suspect=f"{subject}: configured ports not listening",
+                verdict=Verdict.INCONCLUSIVE,
+                evidence="`ss` unavailable.",
+                remedy="ss -lntup",
+            )
+        )
         return
     listeners = judge_listeners(fetched.text, probe.ports)
     for port, detail in sorted(listeners.items()):
         if detail:
             # Found is found; the cap cannot fabricate a socket.
-            reports.append(SuspectReport(
-                suspect=f"{subject}: port {port} not listening",
-                verdict=Verdict.CLEARED,
-                evidence=detail,
-            ))
+            reports.append(
+                SuspectReport(
+                    suspect=f"{subject}: port {port} not listening",
+                    verdict=Verdict.CLEARED,
+                    evidence=detail,
+                )
+            )
         elif fetched.truncated:
-            reports.append(SuspectReport(
-                suspect=f"{subject}: port {port} not listening",
-                verdict=Verdict.INCONCLUSIVE,
-                evidence=f"`ss` output was cut at {probe.max_bytes} bytes and "
-                         f"no row for {port} appeared in what was read.",
-                detail="The row may sit past the cap. This investigation does "
-                       "not turn a short buffer into an absent listener.",
-                remedy=f"ss -lntup | grep :{port}",
-            ))
+            reports.append(
+                SuspectReport(
+                    suspect=f"{subject}: port {port} not listening",
+                    verdict=Verdict.INCONCLUSIVE,
+                    evidence=f"`ss` output was cut at {probe.max_bytes} bytes and "
+                    f"no row for {port} appeared in what was read.",
+                    detail="The row may sit past the cap. This investigation does "
+                    "not turn a short buffer into an absent listener.",
+                    remedy=f"ss -lntup | grep :{port}",
+                )
+            )
         else:
-            reports.append(SuspectReport(
-                suspect=f"{subject}: port {port} not listening",
-                verdict=Verdict.IMPLICATED,
-                evidence=f"Nothing listening on {port}.",
-            ))
+            reports.append(
+                SuspectReport(
+                    suspect=f"{subject}: port {port} not listening",
+                    verdict=Verdict.IMPLICATED,
+                    evidence=f"Nothing listening on {port}.",
+                )
+            )
 
 
 def _report_artifacts(
@@ -674,31 +661,35 @@ def _report_artifacts(
 
     if inside:
         newest = max(inside, key=lambda a: a.mtime)
-        reports.append(SuspectReport(
-            suspect=f"{subject}: nothing installed at the expected root",
-            verdict=Verdict.CLEARED,
-            evidence=f"{len(inside)} artifact(s) under {probe.expected_root}; "
-                     f"newest {newest.path.name} ({newest.size} bytes, "
-                     f"{newest.mtime:%Y-%m-%d %H:%M:%S}).",
-        ))
+        reports.append(
+            SuspectReport(
+                suspect=f"{subject}: nothing installed at the expected root",
+                verdict=Verdict.CLEARED,
+                evidence=f"{len(inside)} artifact(s) under {probe.expected_root}; "
+                f"newest {newest.path.name} ({newest.size} bytes, "
+                f"{newest.mtime:%Y-%m-%d %H:%M:%S}).",
+            )
+        )
     else:
         roots = ", ".join(str(r) for r in probe.search_roots)
-        reports.append(SuspectReport(
-            suspect=f"{subject}: nothing installed at the expected root",
-            verdict=Verdict.INCONCLUSIVE if walk.capped else Verdict.IMPLICATED,
-            evidence=(
-                f"The walk stopped at its result cap before finishing "
-                f"{roots}, and nothing under {probe.expected_root} had been "
-                f"found when it stopped."
-                if walk.capped else
-                f"No artifact under {probe.expected_root} "
-                f"(searched {roots}, depth {probe.max_depth})."
-            ),
-            detail="The search is bounded to declared roots by design, so this "
-                   "is 'not in the places this node names', not 'not on this "
-                   "box'. The remedy widens it once, by hand.",
-            remedy=f"find $HOME -maxdepth 6 -name '*{subject}*' 2>/dev/null",
-        ))
+        reports.append(
+            SuspectReport(
+                suspect=f"{subject}: nothing installed at the expected root",
+                verdict=Verdict.INCONCLUSIVE if walk.capped else Verdict.IMPLICATED,
+                evidence=(
+                    f"The walk stopped at its result cap before finishing "
+                    f"{roots}, and nothing under {probe.expected_root} had been "
+                    f"found when it stopped."
+                    if walk.capped
+                    else f"No artifact under {probe.expected_root} "
+                    f"(searched {roots}, depth {probe.max_depth})."
+                ),
+                detail="The search is bounded to declared roots by design, so this "
+                "is 'not in the places this node names', not 'not on this "
+                "box'. The remedy widens it once, by hand.",
+                remedy=f"find $HOME -maxdepth 6 -name '*{subject}*' 2>/dev/null",
+            )
+        )
         open_questions.append(
             f"Is {subject} installed somewhere this node does not declare? "
             f"Only the unbounded find above answers that."
@@ -709,37 +700,43 @@ def _report_artifacts(
             f"{a.path} ({a.size} bytes, {a.mtime:%Y-%m-%d %H:%M:%S})"
             for a in outside[:5]
         )
-        reports.append(SuspectReport(
-            suspect=f"{subject}: artifacts outside the expected root",
-            verdict=Verdict.IMPLICATED,
-            evidence=f"{len(outside)} artifact(s) outside "
-                     f"{probe.expected_root}: {listed}",
-            detail="The box disagrees with itself. This is a finding, not a "
-                   "misconfiguration of the probe: on 2026-09-07 exactly this "
-                   "shape was spike residue that three earlier measurements "
-                   "had missed.",
-        ))
+        reports.append(
+            SuspectReport(
+                suspect=f"{subject}: artifacts outside the expected root",
+                verdict=Verdict.IMPLICATED,
+                evidence=f"{len(outside)} artifact(s) outside "
+                f"{probe.expected_root}: {listed}",
+                detail="The box disagrees with itself. This is a finding, not a "
+                "misconfiguration of the probe: on 2026-09-07 exactly this "
+                "shape was spike residue that three earlier measurements "
+                "had missed.",
+            )
+        )
         next_moves.append(
             f"Decide whether the {subject} artifacts outside "
             f"{probe.expected_root} are residue to remove or an install the "
             f"unit files do not know about."
         )
     elif walk.capped:
-        reports.append(SuspectReport(
-            suspect=f"{subject}: artifacts outside the expected root",
-            verdict=Verdict.INCONCLUSIVE,
-            evidence="The walk stopped at its result cap, so the declared "
-                     "roots were not searched to the end.",
-            detail="Residue outside the expected root is the finding this "
-                   "probe exists for. A capped walk that found none has not "
-                   "ruled it out, and saying CLEARED here would repeat the "
-                   "2026-08-26 mistake with a different bound.",
-            remedy=f"find $HOME -maxdepth 6 -name '*{subject}*' 2>/dev/null",
-        ))
+        reports.append(
+            SuspectReport(
+                suspect=f"{subject}: artifacts outside the expected root",
+                verdict=Verdict.INCONCLUSIVE,
+                evidence="The walk stopped at its result cap, so the declared "
+                "roots were not searched to the end.",
+                detail="Residue outside the expected root is the finding this "
+                "probe exists for. A capped walk that found none has not "
+                "ruled it out, and saying CLEARED here would repeat the "
+                "2026-08-26 mistake with a different bound.",
+                remedy=f"find $HOME -maxdepth 6 -name '*{subject}*' 2>/dev/null",
+            )
+        )
     else:
-        reports.append(SuspectReport(
-            suspect=f"{subject}: artifacts outside the expected root",
-            verdict=Verdict.CLEARED,
-            evidence=f"Nothing matching {subject!r} outside "
-                     f"{probe.expected_root} within the declared roots.",
-        ))
+        reports.append(
+            SuspectReport(
+                suspect=f"{subject}: artifacts outside the expected root",
+                verdict=Verdict.CLEARED,
+                evidence=f"Nothing matching {subject!r} outside "
+                f"{probe.expected_root} within the declared roots.",
+            )
+        )

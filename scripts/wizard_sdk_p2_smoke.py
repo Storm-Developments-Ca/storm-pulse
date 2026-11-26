@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Executable P2 smoke test (CORE-007 readiness graph + wizard SDK).
+"""Executable smoke test for the readiness graph and wizard SDK (CORE-007).
 
 Drives the readiness resolver, SDK purity, the mutation engine (commit /
-rolled_back / partial_rollback), and the rclone port equivalence end to end, then
-asserts no P3/P4 surface leaked in. Exits non-zero unless every assertion holds;
-the final line is exactly ``WIZARD_SDK_P2_SMOKE_OK``.
+rolled_back / partial_rollback) and the rclone port end to end, then asserts no
+command or external-state host surface leaked in. Exits non-zero unless every
+assertion holds; the final line is exactly ``WIZARD_SDK_P2_SMOKE_OK``.
 
 Run: ``.venv/bin/python scripts/wizard_sdk_p2_smoke.py``
 """
@@ -193,7 +193,7 @@ def _check_rclone_equivalence(tmp: Path) -> None:
 
 
 def _check_no_p3_p4_surface() -> None:
-    # Neither the command surface (P4) nor the external-state surface (P3) is
+    # Neither the command surface nor the external-state surface is
     # offered by this Pulse version: both host capabilities resolve unmet. SDK 2
     # is the components hook (CORE-011 d7), not a later phase lighting up.
     from stormpulse.integrations.readiness import resolve_host_capability

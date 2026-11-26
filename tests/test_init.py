@@ -406,12 +406,9 @@ class TestPromptProjectDir:
         tmp_path: Path,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        # Parent isn't writable -> wizard skips "Create it?" and shows
-        # the sudo line. Operator runs sudo in another shell (simulated
-        # by fake_input creating the dir at the Press-Enter prompt) and
-        # just presses Enter -- empty input falls through to the prompt
-        # default, which is the same path. Loop re-checks, finds it,
-        # returns. No retyping the path.
+        # Unwritable parent: the wizard shows the sudo line; fake_input makes
+        # the dir at the Press-Enter prompt, and bare Enter reuses the default
+        # path, so the loop finds it with no retyping.
         target = tmp_path / "needs-sudo"
 
         def fake_input(prompt_text: str) -> str:
@@ -455,10 +452,8 @@ class TestPromptProjectDir:
         tmp_path: Path,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        # `sudo mkdir` without `chown` scenario: dir exists but isn't
-        # writable by the operator. Wizard should not silently accept;
-        # it shows the chown hint and Press-Enter retries until the
-        # operator (in another shell) fixes the ownership.
+        # `sudo mkdir` without `chown`: the wizard shows the chown hint and
+        # retries on Enter until ownership is fixed.
         target = tmp_path / "root-owned"
         target.mkdir()
 

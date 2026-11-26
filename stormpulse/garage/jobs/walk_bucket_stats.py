@@ -1,17 +1,9 @@
-"""Handler for ``garage_walk_bucket_stats``.
+"""Handler for ``garage_walk_bucket_stats``: count objects and bytes under a prefix.
 
-Counts objects and bytes under a prefix by paginating ListObjectsV2 against
-the local Garage S3 endpoint. The customer's transient secret rides in
-dispatch params; signing on loopback means the access log records the
-agent's local IP rather than the customer's. Without this, every folder
-navigation in the dashboard's file browser would pollute the customer's
-activity feed.
-
-Short-running, but uses the long-running plumbing because that's the
-dispatch path the dashboard uses for result fan-out via buckets_relay.
-
-Failure reasons: ``auth_failed``, ``os_error``. Truncation at
-``max_objects`` returns ``truncated=True`` with the partial count + bytes.
+Paginates ListObjectsV2 on loopback with the bucket owner's transient secret, so
+the access log shows the agent's IP and file-browser clicks stay out of the
+activity feed. Uses long-running plumbing for buckets_relay fan-out. Fails
+``auth_failed`` / ``os_error``; hitting ``max_objects`` returns ``truncated=True``.
 """
 
 from __future__ import annotations

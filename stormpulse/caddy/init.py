@@ -22,13 +22,8 @@ from stormpulse.init.host_native_logs import (
 from stormpulse.init.prompts import prompt_confirm
 from stormpulse.init.system import offer_restart
 
-# Search paths in priority order:
-#   /etc/caddy/Caddyfile      - apt-installed default
-#   /opt/caddy/Caddyfile      - common manual-install convention
-#   /opt/garage/Caddyfile     - Caddy-co-located-with-Garage layout,
-#                               which Storm uses on regional VPSes where
-#                               Caddy reverse-proxies to Garage on the
-#                               same host.
+# Priority order: apt default, manual-install convention, then Caddy
+# co-located with Garage (reverse-proxying to it on the same host).
 _CADDY_MAIN_SEARCH_PATHS = [
     Path("/etc/caddy/Caddyfile"),
     Path("/opt/caddy/Caddyfile"),

@@ -4,6 +4,7 @@ The wire tier proves this works against a real Garage. These prove the request
 shape, the age-bound plumbing, and every way the handler refuses to run, none
 of which needs a container.
 """
+
 from __future__ import annotations
 
 import json
@@ -18,7 +19,7 @@ from stormpulse.garage.jobs.cleanup_uploads import (
 )
 
 _ADMIN = {"admin_url": "http://127.0.0.1:3903", "admin_token": "tok"}
-_PREFIX = "8742c023e7e97dc8"  # Storm's 16-char garage_bucket_id
+_PREFIX = "8742c023e7e97dc8"  # the control plane's 16-char garage_bucket_id
 _FULL_ID = _PREFIX + "efbd1b9371e8148cea3ad02f12dc5bd75dc91c92e0faaa56"  # 64 chars
 
 
@@ -27,7 +28,11 @@ class _ProgressRecorder:
         self.events: list[tuple[str, int, int | None, str]] = []
 
     async def __call__(
-        self, stage: str, current: int, total: int | None, message: str,
+        self,
+        stage: str,
+        current: int,
+        total: int | None,
+        message: str,
         *,
         transfer: object | None = None,
         bytes_freed: object | None = None,
@@ -191,8 +196,8 @@ async def test_run_surfaces_the_failure_reason(
     "params",
     [
         {},
-        {"bucket_id": _PREFIX},                    # no age
-        {"older_than_secs": "60"},                 # no bucket
+        {"bucket_id": _PREFIX},  # no age
+        {"older_than_secs": "60"},  # no bucket
         {"bucket_id": _PREFIX, "older_than_secs": ""},
     ],
 )

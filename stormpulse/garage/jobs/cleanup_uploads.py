@@ -1,20 +1,10 @@
 """Handler for ``garage_bucket_cleanup_uploads`` via the Garage admin HTTP API.
 
-Reclaims disk held by multipart uploads that were started and never completed.
-Those parts are resident on the node but invisible to ListObjectsV2, and Garage
-does not count them against the bucket's quota: verified against v2.3.0, an
-ordinary PUT past a bucket's max-size is refused 403 while a multipart part
-past the same cap is accepted 200. That makes incomplete uploads storage the
-cap does not govern, so there has to be a way to reclaim it deliberately.
-
-``older_than_secs`` is the safety, not a tuning knob. An upload started seconds
-ago is a live customer operation; one from days ago is garbage. Aborting by age
-keeps the fail-safe direction: an upload too young to classify as garbage is
-kept, never aborted. There is deliberately no "abort everything" mode here, and
-the parameter has no default, so a caller must state the age it means.
-
-The admin token is the node's, resolved from config and bound in by the factory
-builder, never sent over the wire (ADR buckets/000).
+Reclaims incomplete multipart uploads: invisible to ListObjectsV2 and not
+counted against quota (Garage v2.3.0 accepts a part past max-size). The
+required ``older_than_secs`` is the safety: too young to call garbage means
+kept, and there is no abort-everything mode. The admin token is the node's
+secret, never sent over the wire.
 """
 
 from __future__ import annotations

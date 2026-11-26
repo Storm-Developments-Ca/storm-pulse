@@ -1,13 +1,9 @@
 """Handler for ``garage_bucket_set_quota`` via the Garage admin HTTP API.
 
-The Headroom wall. The website dispatches this with ``bucket_id``
-(the garage_bucket_id, never the local alias) and ``max_size`` in decimal bytes;
-the handler POSTs ``UpdateBucket`` to set the bucket's max-size quota.
-
-The admin token is the node's, resolved from config and bound in by the factory
-builder, never sent over the wire (ADR buckets/000). If the admin API is not
-configured, the handler fails loudly rather than leaving the bucket silently
-uncapped, the lesson from the poisoned-anchor incident.
+The Headroom wall: ``UpdateBucket`` sets max-size from ``bucket_id`` (never the
+local alias) and ``max_size`` in decimal bytes. The admin token is the node's,
+never sent over the wire. No admin API configured fails
+loudly rather than leaving the bucket silently uncapped.
 """
 
 from __future__ import annotations

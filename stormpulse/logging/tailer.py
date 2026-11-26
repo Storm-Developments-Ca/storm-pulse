@@ -181,19 +181,10 @@ class LogTailer:
 class JournaldTailer:
     """Tail a systemd unit's journal via ``journalctl --after-cursor``.
 
-    The position marker is the journal's own cursor, an opaque token the
-    journal hands back with every record, so there is no byte offset to keep
-    in sync and no rotation to detect: the journal owns both. Caller runs this
-    in a thread via ``asyncio.to_thread``.
-
-    Why a unit rather than a file: a systemd-supervised service writes to the
-    journal by default. Pointing the agent at the journal means the service
-    needs no ``StandardOutput=`` redirect, no log directory, no permissions on
-    it, and no rotation policy, and the journal supplies the timestamp that a
-    bare ``eprintln``/``print`` line does not carry.
-
-    Never raises: a missing ``journalctl``, an unknown unit, a timeout and a
-    non-zero exit all collapse to an empty batch, matching ``DockerTailer``.
+    The position is the journal's own cursor, so no offset or rotation to
+    track. A unit needs no log file setup, and the journal adds timestamps.
+    Run via ``asyncio.to_thread``. Never raises: every failure is an empty
+    batch, matching ``DockerTailer``.
     """
 
     def __init__(self, group: LogGroupConfig, position_store: LogPositionStore) -> None:

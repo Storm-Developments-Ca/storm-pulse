@@ -37,7 +37,7 @@ def cmd_rclone_init(args: argparse.Namespace) -> None:
 def _run_rclone_sdk_init(
     config_path: Path, *, binary_path_override: str | None, force: bool
 ) -> None:
-    """The rclone setup through the wizard SDK + engine (P2): wizard questions ->
+    """The rclone setup through the wizard SDK + engine: wizard questions ->
     inspect -> plan preview -> confirm -> transactional apply with rollback and a
     durable journal. The legacy ``run_rclone_init`` path is untouched."""
     from stormpulse.cli.wizard_run import drive_wizard

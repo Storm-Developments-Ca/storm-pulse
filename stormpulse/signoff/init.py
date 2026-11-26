@@ -1,14 +1,8 @@
 """Install-time hook: ship the agent sealed by default.
 
-Imported for its registration side effect by ``stormpulse.cli.init`` -
-following the same dependency-inversion pattern as ``garage.init`` and
-``logging.init`` so the install orchestrator (Framework) doesn't have
-to import this Feature directly.
-
-See ADR CORE-004 for the rationale: a freshly-enrolled agent must
-land in the sealed state so the dashboard's ``run_verify_block``
-hatch is closed by default. The operator's first verification action
-is an explicit ``stormpulse signoff unseal``.
+Imported for its registration side effect, so the orchestrator never imports
+this Feature. A new agent lands sealed with ``run_verify_block`` closed until
+an explicit ``stormpulse signoff unseal`` (CORE-004).
 """
 
 from __future__ import annotations

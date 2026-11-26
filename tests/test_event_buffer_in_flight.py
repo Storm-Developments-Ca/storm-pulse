@@ -9,7 +9,7 @@ from stormpulse.events import EventBuffer
 
 def _three_batches_in_flight() -> EventBuffer:
     """Events 1-6 in flight as batches of sizes 1, 2, 3, which tell batch order
-    from in-batch order (STAB-05), and event 7 queued behind them unsent."""
+    from in-batch order, and event 7 queued behind them unsent."""
     buf = EventBuffer()
     for i in range(1, 7):
         buf.append({"kind": str(i)})

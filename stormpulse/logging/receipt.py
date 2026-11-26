@@ -1,4 +1,4 @@
-"""What one read covered, kept beside its batch until the ACK (STAB-02).
+"""What one read covered, kept beside its batch until the ACK.
 
 Internal only: the wire carries the positions, never the source identity.
 """

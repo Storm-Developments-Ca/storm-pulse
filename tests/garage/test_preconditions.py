@@ -39,11 +39,8 @@ def _completed(
     )
 
 
-# Note: the original included a substrate precondition that
-# asserted /var/lib/garage/{meta,data} were ZFS mounts. It was dropped
-# when was amended (alpha provider's LVM-ext4 topology made
-# ZFS-on-clean-disk unworkable; durability moved up to garage.toml).
-# See amendment + the preconditions.py module docstring.
+# No ZFS-mount substrate precondition: LVM-ext4 hosts made it unworkable and
+# durability moved to garage.toml (see the preconditions.py module docstring).
 
 
 # ---- check_garage_version -------------------------------------------
@@ -196,8 +193,7 @@ class TestRunPreconditions:
 
 
 # ---- Bootstrap integration: the garage runtime carries the soft-disable -----
-# CORE-005 relocated the disabled cause from a GarageState sentinel to the
-# Integration runtime/envelope (status + disabled_reason). The garage precondition
+# CORE-005 moved the disabled cause onto the Integration runtime/envelope; the
 # seam is stormpulse.garage.integration.run_preconditions.
 
 
@@ -252,24 +248,21 @@ class TestBootstrapWiring:
         assert any(k.startswith("garage_") for k in deps.registry)
 
 
-# ---------------------------------------------------------------------------
-# root_domain trap warning (the 2026-06-05 regression: an S3 endpoint host
-# sitting inside s3_api.root_domain makes Garage 404 every server-side call)
-# ---------------------------------------------------------------------------
+# ---- root_domain trap ------------------------------------------------------
+# An S3 endpoint host inside s3_api.root_domain makes Garage 404 every
+# server-side call.
 
 
 def test_warn_when_root_domain_set(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     config = _make_config(tmp_path)
-    (tmp_path / "garage.toml").write_text(
-        '[s3_api]\nroot_domain = ".buckets.stormdevelopments.ca"\n'
-    )
+    (tmp_path / "garage.toml").write_text('[s3_api]\nroot_domain = ".s3.example.com"\n')
     with caplog.at_level("WARNING"):
         preconditions.warn_if_s3_root_domain_set(config)
     msgs = [r.getMessage() for r in caplog.records]
     assert any("root_domain" in m for m in msgs)
-    assert any("buckets.stormdevelopments.ca" in m for m in msgs)
+    assert any("s3.example.com" in m for m in msgs)
 
 
 def test_silent_when_root_domain_unset(

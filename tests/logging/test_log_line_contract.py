@@ -1,14 +1,9 @@
 """The declared log-line contract agrees with what the parsers actually emit.
 
-This is the fitness function for the cross-repo log-line contract. It exists
-because a consumer once began reading a key from a `caddy_json` line that no
-parser here emits, and the resulting silence lasted until somebody happened to
-look, with both repositories' suites green throughout.
-
-Every test here compares a DECLARATION against a real parser run. If one fails,
-the declaration and the parser disagree. Fix whichever is wrong; never edit the
-assertion to match. The declaration is a published contract and a consumer in
-another repository asserts against it.
+Fitness function for the cross-repo contract: a consumer reading a key no
+parser emits fails silently with both suites green. Each test compares a
+DECLARATION to a real parser run; on failure fix whichever is wrong, never the
+assertion.
 """
 
 from __future__ import annotations

@@ -18,7 +18,7 @@ from stormpulse.garage.jobs.delete_provisioned_bucket import (
     run_delete_provisioned_bucket,
 )
 
-_PREFIX = "f1dc32249aa1d80a"  # Storm's 16-char garage_bucket_id
+_PREFIX = "f1dc32249aa1d80a"  # the control plane's 16-char garage_bucket_id
 _FULL_ID = _PREFIX + "0" * 48
 
 

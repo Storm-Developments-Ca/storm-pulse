@@ -1,27 +1,10 @@
 """Mutation evidence: each security guard is load-bearing.
 
-A guard is only proven when removing it makes a protected behavior fail. For
-guards that a test can cleanly neutralize in isolation, this module removes the
-guard and asserts the property breaks. For guards that resist clean in-test
-neutralization (they are structural, ordering, or defense-in-depth, so no single
-call carries them), the kill already lives in a dedicated test; those are mapped
-here rather than contorted into a symmetrical shape:
-
-* T05 (symlink rejection) - proven by ``test_digest.test_t05_symlink_*``; the
-  guard is a pair (an explicit ``is_symlink`` reject plus ``O_NOFOLLOW`` on every
-  open), so neutralizing one still leaves the other. Defense in depth, by design.
-* T15 (never execute) - proven by ``test_no_execution`` (an import sentinel that
-  must stay absent) and by the AST fence's own detection test below's sibling in
-  ``fitness/external_loader_p1.py``.
-* T21 (source race) - proven by ``test_install.test_t21_raced_source_yields_no_committed_receipt``:
-  the destination re-hash is the authority, so a raced tree is rejected.
-* T23 (crash recovery) - proven by ``test_crash_matrix``: a failure injected at
-  every commit point lands in an allowed recovery state.
-* T29 (startup isolation) - proven by ``test_startup_isolation``: malicious P1
-  state leaves the agent registry unchanged.
-* T32 (fence catches mutation) - proven by
-  ``test_no_execution.test_fence_catches_each_forbidden_primitive``, which is
-  itself a parametrized mutation probe over every forbidden primitive.
+Each guard here is removed and the property must break. Structural guards are
+proven elsewhere: T05 ``test_digest`` (paired, by design), T15
+``test_no_execution`` and ``fitness/external_loader_p1.py``, T21
+``test_install``, T23 ``test_crash_matrix``, T29 ``test_startup_isolation``,
+T32 ``test_no_execution.test_fence_catches_each_forbidden_primitive``.
 """
 
 from __future__ import annotations
@@ -36,13 +19,21 @@ from stormpulse.integrations.external import install, trust
 from stormpulse.integrations.external.model import FailureCode, PackageError
 from tests.integrations.external._helpers import (
     approve as _approve,
+)
+from tests.integrations.external._helpers import (
     keypair as _keypair,
+)
+from tests.integrations.external._helpers import (
     make_package as _make_package,
+)
+from tests.integrations.external._helpers import (
     state_dir as _state,
 )
 
 
-def test_t03_content_fold_is_load_bearing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_t03_content_fold_is_load_bearing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # Two trees identical except one file's bytes (same length). With the content
     # fold intact they must differ; neutralize the per-file content hash and they
     # collide, proving the fold is what makes content changes visible.
@@ -50,7 +41,9 @@ def test_t03_content_fold_is_load_bearing(tmp_path: Path, monkeypatch: pytest.Mo
     right = tmp_path / "right"
     for root, body in ((left, b"AAAA"), (right, b"BBBB")):
         root.mkdir()
-        (root / d.MANIFEST_NAME).write_bytes(b'schema_version = 1\n[integration]\nid = "x"\n')
+        (root / d.MANIFEST_NAME).write_bytes(
+            b'schema_version = 1\n[integration]\nid = "x"\n'
+        )
         (root / "f.txt").write_bytes(body)
 
     assert d.scan_and_hash(left).package_digest != d.scan_and_hash(right).package_digest
@@ -63,17 +56,19 @@ def test_t03_content_fold_is_load_bearing(tmp_path: Path, monkeypatch: pytest.Mo
     assert d.scan_and_hash(left).package_digest == d.scan_and_hash(right).package_digest
 
 
-def test_t12_signature_verify_is_load_bearing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # A package whose signature carries the approved fingerprint and the correct
-    # digest, but was signed by a DIFFERENT key: only the cryptographic check
-    # rejects it. Baseline install is F6; neutralize verify_signature and the
-    # forged package (wrongly) installs, proving the check is load-bearing.
+def test_t12_signature_verify_is_load_bearing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Approved fingerprint and right digest, signed by a DIFFERENT key: only the
+    # crypto check rejects it (F6). Neutralized, the forgery installs.
     approved_private, approved_fingerprint = _keypair()
     attacker_private, _ = _keypair()
     state = _state(tmp_path)
     _approve(state, tmp_path, approved_private)
     src = tmp_path / "src"
-    package_digest = _make_package(src, attacker_private, approved_fingerprint)  # forged signer
+    package_digest = _make_package(
+        src, attacker_private, approved_fingerprint
+    )  # forged signer
 
     with pytest.raises(PackageError) as excinfo:
         install.commit_install(src, state_dir=state, agent_id="a")

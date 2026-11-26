@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
-"""End-to-end smoke test for the P1 external integration loader.
+"""Smoke test for the external loader surface (sign, trust, install, inspect).
 
-Drives the public CLI through the full lifecycle against a throwaway state dir:
-approve a publisher, inspect (before/after trust), install, doctor, tamper, and
-revoke. Every step asserts a sentinel file is absent (the package's code would
-create it if it were ever imported) and that installed files are genuinely
-read-only (an actual append is attempted, not just a mode check). Exits non-zero
-on the first failed assertion; prints PRIVATE_LOADER_P1_SMOKE_OK on success.
+Drives the CLI in a throwaway state dir: approve, inspect, install, doctor,
+tamper, revoke. Each step asserts the package never ran (sentinel absent) and
+installed files refuse an append. Prints PRIVATE_LOADER_P1_SMOKE_OK on success.
 
 Run:  .venv/bin/python scripts/private_loader_p1_smoke.py
 """
@@ -60,7 +57,9 @@ def _run(state_dir: Path, **fields: Any) -> tuple[int, dict[str, Any]]:
     return code, (json.loads(text) if text else {})
 
 
-def _write_package(pkg: Path, private: Ed25519PrivateKey, fingerprint: str, sentinel: Path) -> str:
+def _write_package(
+    pkg: Path, private: Ed25519PrivateKey, fingerprint: str, sentinel: Path
+) -> str:
     pkg.mkdir(parents=True, exist_ok=True)
     manifest = (
         "schema_version = 1\n\n[integration]\nid = \"obs\"\nversion = \"1.0.0\"\n"
@@ -69,7 +68,9 @@ def _write_package(pkg: Path, private: Ed25519PrivateKey, fingerprint: str, sent
     )
     (pkg / digest.MANIFEST_NAME).write_bytes(manifest.encode())
     # If this module were ever imported, it would create the sentinel.
-    (pkg / "code.py").write_text(f"from pathlib import Path\nPath({str(sentinel)!r}).write_text('ran')\n")
+    (pkg / "code.py").write_text(
+        f"from pathlib import Path\nPath({str(sentinel)!r}).write_text('ran')\n"
+    )
     package_digest = digest.scan_and_hash(pkg).package_digest
     payload = trust.signed_payload(package_digest, "obs", "1.0.0")
     signature = {
@@ -105,8 +106,14 @@ def main() -> int:
         # 1. inspect before approval
         code, payload = _run(state, integration_command="inspect", source=str(source))
         _check(code == 0, "inspect(unknown) exit")
-        _check(payload["result"]["trust_status"] == "unknown", "trust unknown before approval")
-        _check(payload["result"]["signature_status"] == "unverifiable", "unverifiable before approval")
+        _check(
+            payload["result"]["trust_status"] == "unknown",
+            "trust unknown before approval",
+        )
+        _check(
+            payload["result"]["signature_status"] == "unverifiable",
+            "unverifiable before approval",
+        )
         _check(not sentinel.exists(), "sentinel after inspect(unknown)")
 
         # 2. approve publisher
@@ -130,9 +137,15 @@ def main() -> int:
         # 4. install
         code, payload = _run(state, integration_command="install", source=str(source))
         _check(code == 0, "install exit")
-        _check(payload["result"]["package_digest"] == package_digest, "receipt digest == inspect digest")
+        _check(
+            payload["result"]["package_digest"] == package_digest,
+            "receipt digest == inspect digest",
+        )
         installed = state / "integrations" / payload["result"]["installed_relpath"]
-        _check(digest.scan_and_hash(installed).package_digest == package_digest, "installed tree re-hashes")
+        _check(
+            digest.scan_and_hash(installed).package_digest == package_digest,
+            "installed tree re-hashes",
+        )
         try:
             with open(installed / "code.py", "a"):
                 pass
@@ -149,10 +162,16 @@ def main() -> int:
         # 6. tamper the source, re-inspect and re-install
         (source / "code.py").write_text("print('tampered')\n")
         code, payload = _run(state, integration_command="inspect", source=str(source))
-        _check(payload["result"]["signature_status"] == "invalid", "signature invalid after tamper")
+        _check(
+            payload["result"]["signature_status"] == "invalid",
+            "signature invalid after tamper",
+        )
         code, _ = _run(state, integration_command="install", source=str(source))
         _check(code == 4, "tampered install refused (exit 4)")
-        _check(digest.scan_and_hash(installed).package_digest == package_digest, "original tree unchanged")
+        _check(
+            digest.scan_and_hash(installed).package_digest == package_digest,
+            "original tree unchanged",
+        )
 
         # 7. revoke publisher -> doctor warns
         _run(
@@ -163,11 +182,17 @@ def main() -> int:
             confirm_hostname=socket.gethostname(),
         )
         code, payload = _run(state, integration_command="doctor")
-        _check(any(f["code"] == "publisher_revoked" for f in payload["findings"]), "doctor warns revoked")
+        _check(
+            any(f["code"] == "publisher_revoked" for f in payload["findings"]),
+            "doctor warns revoked",
+        )
         _check(not sentinel.exists(), "sentinel after revoke")
 
         # 8. the integration registry is untouched
-        _check(sorted(i.id for i in registered_integrations()) == ids_before, "registry unchanged")
+        _check(
+            sorted(i.id for i in registered_integrations()) == ids_before,
+            "registry unchanged",
+        )
 
     print("PRIVATE_LOADER_P1_SMOKE_OK")
     return 0

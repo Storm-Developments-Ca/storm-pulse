@@ -1,21 +1,10 @@
-"""Handler for ``garage_detach_account_key``.
+"""Handler for ``garage_detach_account_key``: remove one key's grant on a bucket.
 
-Removes one account key's grant on a single bucket:
-
-  1. DenyBucketKey - revoke the key's read/write/owner on the bucket.
-  2. RemoveBucketAlias (local) - drop the key's name alias for the bucket;
-     the bucket stays named via the admin key's alias (claim-then-detach).
-  3. Read-back - GetKeyInfo and confirm the bucket is gone from the key's
-     grant list.
-
-This is grant-removal, NOT key-destruction: the account key survives and
-keeps its other buckets. Per a later amendment, detach is
-confirmed by the deny op's own positive result plus a grant-absent read-back
-inside this same operation, never by a 404 and never by a reconcile snapshot.
-
-The deny is the security-critical step. The alias drop is cosmetic, so a
-failed alias drop is flagged for manual cleanup but does not fail an
-otherwise-confirmed detach.
+DenyBucketKey, then RemoveBucketAlias (local; the admin key's alias keeps the
+bucket named), then a GetKeyInfo read-back confirming the grant is gone. The
+key survives. Confirmed only by the deny result plus that read-back, never a
+404 or a reconcile snapshot. A failed alias drop is cosmetic: flagged for
+manual cleanup, the detach still succeeds.
 """
 
 from __future__ import annotations
@@ -200,8 +189,8 @@ def _still_granted(kinfo: dict[str, Any], bucket_id: str) -> bool:
     """True if the key's read-back still shows any permission on the bucket.
 
     Grant-absent means the bucket is either gone from the key's ``buckets``
-    list, or present with every permission false. ``bucket_id`` is Storm's
-    16-char prefix; Garage's entries carry the full id, matched by prefix.
+    list, or present with every permission false. ``bucket_id`` is the control
+    plane's 16-char prefix; Garage's entries carry the full id, matched by prefix.
     """
     for entry in kinfo.get("buckets") or []:
         full_id = entry.get("id") or ""

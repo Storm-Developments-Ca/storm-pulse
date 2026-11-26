@@ -1,15 +1,8 @@
-"""Tests for stormpulse.garage.jobs.provision_bucket.
+"""Tests for stormpulse.garage.jobs.provision_bucket (ADR garage/001).
 
-Provisions a bucket and its admin key atomically via the admin HTTP API (ADR
-garage/001), two calls:
-
-  1. CreateKey(admin)
-  2. CreateBucket(localAlias={accessKeyId, alias: display, allow: rwo})
-
-The single CreateBucket binds the admin key's local alias and grants its
-permissions in one transaction, so there is no separate allow/alias/unalias and
-no throwaway alias. Rollback is one step: a failed bucket create deletes the
-orphan key. Additional keys (rw/ro) come later via provision_additional_key.
+CreateKey(admin), then one CreateBucket(localAlias={accessKeyId, alias, rwo})
+that binds alias and permissions in one transaction. Rollback: a failed
+bucket create deletes the orphan key.
 """
 
 from __future__ import annotations
@@ -44,7 +37,11 @@ class _ProgressRecorder:
         self.events: list[tuple[str, int, int | None, str]] = []
 
     async def __call__(
-        self, stage: str, current: int, total: int | None, message: str,
+        self,
+        stage: str,
+        current: int,
+        total: int | None,
+        message: str,
         *,
         transfer: object | None = None,
         bytes_freed: object | None = None,
@@ -63,7 +60,11 @@ class _FakeAdmin:
         self._b = 0
 
     def create_key(
-        self, *, admin_url: str, admin_token: str, name: str,
+        self,
+        *,
+        admin_url: str,
+        admin_token: str,
+        name: str,
     ) -> tuple[dict[str, Any] | None, str]:
         self.calls.append(("create_key", {"name": name}))
         if "create_key" in self.fail:
@@ -80,7 +81,10 @@ class _FakeAdmin:
         global_alias: str | None = None,
     ) -> tuple[dict[str, Any] | None, str]:
         self.calls.append(
-            ("create_bucket", {"local_alias": local_alias, "global_alias": global_alias})
+            (
+                "create_bucket",
+                {"local_alias": local_alias, "global_alias": global_alias},
+            )
         )
         if "create_bucket" in self.fail:
             return None, self.fail["create_bucket"]
@@ -88,7 +92,11 @@ class _FakeAdmin:
         return {"id": f"{self._b:064x}", "globalAliases": []}, ""
 
     def delete_key(
-        self, *, admin_url: str, admin_token: str, access_key_id: str,
+        self,
+        *,
+        admin_url: str,
+        admin_token: str,
+        access_key_id: str,
     ) -> tuple[bool, str]:
         self.calls.append(("delete_key", {"access_key_id": access_key_id}))
         if "delete_key" in self.fail:
@@ -110,7 +118,9 @@ def _install(monkeypatch: pytest.MonkeyPatch) -> _FakeAdmin:
 
 
 async def _run(
-    fake: _FakeAdmin, *, config: GarageConfig | None = None,
+    fake: _FakeAdmin,
+    *,
+    config: GarageConfig | None = None,
 ) -> JobOutcome:
     return await run_provision_customer_bucket(
         progress=_ProgressRecorder(),
@@ -272,9 +282,7 @@ def test_handler_factory_returns_handler_when_complete() -> None:
 
 
 def test_handler_factory_ignores_extra_legacy_params() -> None:
-    """Storm-side may still pass key_name_rw / key_name_ro during the
-    transition. The factory should ignore them rather than reject.
-    """
+    """The control plane may still pass key_name_rw / key_name_ro; ignore, never reject."""
     handler = make_provision_customer_bucket_handler(
         _make_config(),
         params={

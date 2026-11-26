@@ -91,7 +91,8 @@ def test_probe_distinguishes_an_empty_journal_from_a_failure() -> None:
 
 def test_probe_survives_a_missing_journalctl() -> None:
     with patch(
-        "stormpulse.init.journald_logs.subprocess.run", side_effect=FileNotFoundError,
+        "stormpulse.init.journald_logs.subprocess.run",
+        side_effect=FileNotFoundError,
     ):
         assert probe_unit_journal("x.service") == "journalctl is not installed"
 
@@ -100,7 +101,9 @@ def test_probe_survives_a_missing_journalctl() -> None:
 
 
 def test_a_box_without_journalctl_is_never_asked(cfg: Path) -> None:
-    with patch("stormpulse.init.journald_logs.journalctl_available", return_value=False):
+    with patch(
+        "stormpulse.init.journald_logs.journalctl_available", return_value=False
+    ):
         with patch("stormpulse.init.journald_logs.prompt_confirm") as confirm:
             assert offer_journald_log_groups(cfg) is False
     confirm.assert_not_called()
@@ -108,8 +111,11 @@ def test_a_box_without_journalctl_is_never_asked(cfg: Path) -> None:
 
 def test_declining_writes_nothing(cfg: Path) -> None:
     confirms, texts = _answers(False)
-    with patch("stormpulse.init.journald_logs.journalctl_available", return_value=True), \
-            confirms, texts:
+    with (
+        patch("stormpulse.init.journald_logs.journalctl_available", return_value=True),
+        confirms,
+        texts,
+    ):
         assert offer_journald_log_groups(cfg) is False
     assert cfg.read_text() == "# baseline\n"
 
@@ -117,9 +123,12 @@ def test_declining_writes_nothing(cfg: Path) -> None:
 def test_a_readable_unit_is_written_and_loads(cfg: Path) -> None:
     """End to end: the block the wizard writes must survive the real loader."""
     confirms, texts = _answers(True, "my-daemon.service", "")
-    with patch("stormpulse.init.journald_logs.journalctl_available", return_value=True), \
-            patch("stormpulse.init.journald_logs.subprocess.run", return_value=_ok()), \
-            confirms, texts:
+    with (
+        patch("stormpulse.init.journald_logs.journalctl_available", return_value=True),
+        patch("stormpulse.init.journald_logs.subprocess.run", return_value=_ok()),
+        confirms,
+        texts,
+    ):
         assert offer_journald_log_groups(cfg) is True
 
     raw = tomllib.loads(cfg.read_text())
@@ -130,9 +139,12 @@ def test_a_readable_unit_is_written_and_loads(cfg: Path) -> None:
 
 def test_an_unreadable_unit_is_refused_unless_confirmed(cfg: Path) -> None:
     confirms, texts = _answers(True, False, "typoed.servcie", "")
-    with patch("stormpulse.init.journald_logs.journalctl_available", return_value=True), \
-            patch("stormpulse.init.journald_logs.subprocess.run", return_value=_fail()), \
-            confirms, texts:
+    with (
+        patch("stormpulse.init.journald_logs.journalctl_available", return_value=True),
+        patch("stormpulse.init.journald_logs.subprocess.run", return_value=_fail()),
+        confirms,
+        texts,
+    ):
         assert offer_journald_log_groups(cfg) is False
     assert "log_groups" not in tomllib.loads(cfg.read_text())
 
@@ -141,18 +153,24 @@ def test_an_unreadable_unit_can_be_forced(cfg: Path) -> None:
     """The operator may know something the probe cannot: a unit about to be
     installed, or one whose journal this user cannot read but the agent's can."""
     confirms, texts = _answers(True, True, "future.service", "")
-    with patch("stormpulse.init.journald_logs.journalctl_available", return_value=True), \
-            patch("stormpulse.init.journald_logs.subprocess.run", return_value=_fail()), \
-            confirms, texts:
+    with (
+        patch("stormpulse.init.journald_logs.journalctl_available", return_value=True),
+        patch("stormpulse.init.journald_logs.subprocess.run", return_value=_fail()),
+        confirms,
+        texts,
+    ):
         assert offer_journald_log_groups(cfg) is True
     assert tomllib.loads(cfg.read_text())["log_groups"][0]["unit"] == "future.service"
 
 
 def test_several_units_in_one_pass(cfg: Path) -> None:
     confirms, texts = _answers(True, "a.service", "b.service", "")
-    with patch("stormpulse.init.journald_logs.journalctl_available", return_value=True), \
-            patch("stormpulse.init.journald_logs.subprocess.run", return_value=_ok()), \
-            confirms, texts:
+    with (
+        patch("stormpulse.init.journald_logs.journalctl_available", return_value=True),
+        patch("stormpulse.init.journald_logs.subprocess.run", return_value=_ok()),
+        confirms,
+        texts,
+    ):
         assert offer_journald_log_groups(cfg) is True
     names = [g["name"] for g in tomllib.loads(cfg.read_text())["log_groups"]]
     assert names == ["a", "b"]
@@ -168,9 +186,12 @@ def test_an_existing_group_name_is_not_duplicated(cfg: Path) -> None:
         'max_lines_per_batch = 200\n'
     )
     confirms, texts = _answers(True, "my-daemon.service", "")
-    with patch("stormpulse.init.journald_logs.journalctl_available", return_value=True), \
-            patch("stormpulse.init.journald_logs.subprocess.run", return_value=_ok()), \
-            confirms, texts:
+    with (
+        patch("stormpulse.init.journald_logs.journalctl_available", return_value=True),
+        patch("stormpulse.init.journald_logs.subprocess.run", return_value=_ok()),
+        confirms,
+        texts,
+    ):
         assert offer_journald_log_groups(cfg) is False
     assert len(tomllib.loads(cfg.read_text())["log_groups"]) == 1
 
@@ -179,24 +200,32 @@ def test_a_unit_with_whitespace_is_refused(cfg: Path) -> None:
     """The unit becomes one argv element. Whitespace means the operator meant
     something the agent cannot honour, and the loader refuses it too."""
     confirms, texts = _answers(True, "svc.service --since=yesterday", "")
-    with patch("stormpulse.init.journald_logs.journalctl_available", return_value=True), \
-            patch("stormpulse.init.journald_logs.subprocess.run", return_value=_ok()), \
-            confirms, texts:
+    with (
+        patch("stormpulse.init.journald_logs.journalctl_available", return_value=True),
+        patch("stormpulse.init.journald_logs.subprocess.run", return_value=_ok()),
+        confirms,
+        texts,
+    ):
         assert offer_journald_log_groups(cfg) is False
     assert "log_groups" not in tomllib.loads(cfg.read_text())
 
 
-def test_the_written_block_passes_the_real_config_loader(cfg: Path, tmp_path: Path) -> None:
+def test_the_written_block_passes_the_real_config_loader(
+    cfg: Path, tmp_path: Path
+) -> None:
     """The strongest form of the naming test: not "it looks right" but "the
     loader this repo ships accepts it"."""
     from tests.test_config import MINIMAL_VALID
 
-    minimal = (tmp_path / "full.toml")
+    minimal = tmp_path / "full.toml"
     minimal.write_text(MINIMAL_VALID)
     confirms, texts = _answers(True, "my-daemon.service", "")
-    with patch("stormpulse.init.journald_logs.journalctl_available", return_value=True), \
-            patch("stormpulse.init.journald_logs.subprocess.run", return_value=_ok()), \
-            confirms, texts:
+    with (
+        patch("stormpulse.init.journald_logs.journalctl_available", return_value=True),
+        patch("stormpulse.init.journald_logs.subprocess.run", return_value=_ok()),
+        confirms,
+        texts,
+    ):
         offer_journald_log_groups(minimal)
 
     cfg_obj = load_config(minimal)
@@ -242,24 +271,33 @@ FragmentPath=/etc/systemd/system/app@.service
 
 def _systemctl(unit_files: str = _UNIT_FILES, show: str = _SHOW):
     """Stand in for systemctl, dispatching on the subcommand."""
+
     def run(argv, **kwargs):
         if argv[0] == "journalctl":
             return _ok()
         if argv[1] == "list-unit-files":
             return subprocess.CompletedProcess(argv, 0, stdout=unit_files, stderr="")
         if argv[1] == "show":
-            # Real systemctl returns blocks only for the units it was asked
-            # about. Returning all of them regardless let a unit that the
-            # caller had already filtered out reappear here, which made the
-            # template test pass for the wrong reason (caught by mutation).
+            # Like real systemctl, only the units asked about; returning all
+            # let a filtered-out unit reappear and pass for the wrong reason.
             asked = {a for a in argv if not a.startswith("--")}
-            blocks = [b for b in show.split("\n\n")
-                      if any(line[3:] in asked
-                             for line in b.splitlines() if line.startswith("Id="))]
+            blocks = [
+                b
+                for b in show.split("\n\n")
+                if any(
+                    line[3:] in asked
+                    for line in b.splitlines()
+                    if line.startswith("Id=")
+                )
+            ]
             return subprocess.CompletedProcess(
-                argv, 0, stdout="\n\n".join(blocks), stderr="",
+                argv,
+                0,
+                stdout="\n\n".join(blocks),
+                stderr="",
             )
         raise AssertionError(f"unexpected systemctl call: {argv}")
+
     return run
 
 
@@ -317,8 +355,9 @@ def test_already_configured_units_are_not_offered_again():
 def test_a_box_without_systemd_detects_nothing_and_does_not_raise():
     from stormpulse.init.journald_logs import detect_candidate_units
 
-    with patch("stormpulse.init.journald_logs.subprocess.run",
-               side_effect=FileNotFoundError):
+    with patch(
+        "stormpulse.init.journald_logs.subprocess.run", side_effect=FileNotFoundError
+    ):
         assert detect_candidate_units(set()) == []
 
 
@@ -336,16 +375,20 @@ def test_a_failing_systemctl_detects_nothing_and_does_not_raise():
 # Detection must not become a cage
 # ---------------------------------------------------------------------------
 
+
 def test_free_text_still_works_when_detection_finds_nothing(cfg: Path):
     """The escape hatch, and the reason the filter is safe to be strict. A
     distro-packaged unit an operator genuinely wants must still have a way in."""
-    with patch("stormpulse.init.journald_logs.journalctl_available", return_value=True), \
-         patch("stormpulse.init.journald_logs.subprocess.run",
-               side_effect=FileNotFoundError), \
-         patch("stormpulse.init.journald_logs.prompt_confirm", return_value=True), \
-         patch("stormpulse.init.journald_logs.probe_unit_journal", return_value=None), \
-         patch("stormpulse.init.journald_logs.prompt",
-               side_effect=["ssh.service", ""]):
+    with (
+        patch("stormpulse.init.journald_logs.journalctl_available", return_value=True),
+        patch(
+            "stormpulse.init.journald_logs.subprocess.run",
+            side_effect=FileNotFoundError,
+        ),
+        patch("stormpulse.init.journald_logs.prompt_confirm", return_value=True),
+        patch("stormpulse.init.journald_logs.probe_unit_journal", return_value=None),
+        patch("stormpulse.init.journald_logs.prompt", side_effect=["ssh.service", ""]),
+    ):
         assert offer_journald_log_groups(cfg) is True
 
     raw = tomllib.loads(cfg.read_text())
@@ -353,10 +396,12 @@ def test_free_text_still_works_when_detection_finds_nothing(cfg: Path):
 
 
 def test_picking_from_the_list_writes_the_group(cfg: Path):
-    with patch("stormpulse.init.journald_logs.subprocess.run", _systemctl()), \
-         patch("stormpulse.init.journald_logs.prompt_confirm", return_value=True), \
-         patch("stormpulse.init.journald_logs.probe_unit_journal", return_value=None), \
-         patch("stormpulse.init.journald_logs.prompt", side_effect=["1", ""]):
+    with (
+        patch("stormpulse.init.journald_logs.subprocess.run", _systemctl()),
+        patch("stormpulse.init.journald_logs.prompt_confirm", return_value=True),
+        patch("stormpulse.init.journald_logs.probe_unit_journal", return_value=None),
+        patch("stormpulse.init.journald_logs.prompt", side_effect=["1", ""]),
+    ):
         assert offer_journald_log_groups(cfg) is True
 
     raw = tomllib.loads(cfg.read_text())
@@ -371,12 +416,17 @@ def test_a_picked_unit_is_probed_like_a_typed_one(cfg: Path):
     silent-empty-group failure for exactly the units we made easiest to add."""
     # [open the offer, then decline "Add it anyway?"]. One return_value would
     # answer the opening question False and the function would never start.
-    with patch("stormpulse.init.journald_logs.subprocess.run", _systemctl()), \
-         patch("stormpulse.init.journald_logs.prompt_confirm",
-               side_effect=[True, False]), \
-         patch("stormpulse.init.journald_logs.probe_unit_journal",
-               return_value="no journal entries yet") as probe, \
-         patch("stormpulse.init.journald_logs.prompt", side_effect=["1", ""]):
+    with (
+        patch("stormpulse.init.journald_logs.subprocess.run", _systemctl()),
+        patch(
+            "stormpulse.init.journald_logs.prompt_confirm", side_effect=[True, False]
+        ),
+        patch(
+            "stormpulse.init.journald_logs.probe_unit_journal",
+            return_value="no journal entries yet",
+        ) as probe,
+        patch("stormpulse.init.journald_logs.prompt", side_effect=["1", ""]),
+    ):
         offer_journald_log_groups(cfg)
 
     probe.assert_called_once()
@@ -384,10 +434,12 @@ def test_a_picked_unit_is_probed_like_a_typed_one(cfg: Path):
 
 
 def test_a_number_outside_the_list_is_skipped_not_guessed(cfg: Path):
-    with patch("stormpulse.init.journald_logs.subprocess.run", _systemctl()), \
-         patch("stormpulse.init.journald_logs.prompt_confirm", return_value=True), \
-         patch("stormpulse.init.journald_logs.probe_unit_journal", return_value=None), \
-         patch("stormpulse.init.journald_logs.prompt", side_effect=["99", ""]):
+    with (
+        patch("stormpulse.init.journald_logs.subprocess.run", _systemctl()),
+        patch("stormpulse.init.journald_logs.prompt_confirm", return_value=True),
+        patch("stormpulse.init.journald_logs.probe_unit_journal", return_value=None),
+        patch("stormpulse.init.journald_logs.prompt", side_effect=["99", ""]),
+    ):
         assert offer_journald_log_groups(cfg) is False
 
     assert "log_groups" not in tomllib.loads(cfg.read_text())

@@ -1,6 +1,7 @@
 """Function 18: every tailer is held to the cursor contract.
 
-Mechanizes ``_architecture/tasks/0.8.1-stability.md`` STAB-01 and STAB-02: a
+Guards two log-cursor defects: a wholly filtered read that never advanced the
+checkpoint, and an ACK applied to the wrong file generation or range. A
 class defining ``confirm_shipped`` moves a checkpoint on an ACK, so it belongs
 in ``TAILERS`` of the cursor-contract suite. Both sides are read by AST.
 """

@@ -1,12 +1,8 @@
-"""The rclone setup, ported to the wizard SDK (P2 deliverable #4, CORE-007).
+"""The rclone setup, ported to the wizard SDK (CORE-007).
 
-This is the proof that the SDK is not a third-party-only abstraction: a built-in
-setup expressed as an ``IntegrationWizard`` that returns typed data, driven by the
-core engine. The legacy procedural ``run_rclone_init`` stays working (additive);
-this path additionally gives rclone a rollback the legacy path never had. The
-produced ``[rclone]`` section is byte-identical to the legacy template (C10).
-
-Feature layer: imports Foundation (``sdk``) and its own package only.
+A built-in ``IntegrationWizard`` driven by the core engine, which adds the
+rollback legacy ``run_rclone_init`` lacks; its ``[rclone]`` section is
+byte-identical to the legacy template (C10). Feature layer: imports ``sdk`` only.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""CLI: `stormpulse integration doctor` reports the P2 readiness graph alongside P1
+"""CLI: `stormpulse integration doctor` reports the readiness graph alongside
 package diagnostics, and --recover restores an interrupted wizard apply."""
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ def test_doctor_reports_readiness(
     )
     payload = json.loads(capsys.readouterr().out)
     assert payload["operation"] == "doctor"
-    # doctor now carries both P1 findings and the P2 readiness graph
+    # doctor carries both package findings and the readiness graph
     assert "readiness" in payload["result"]
     assert payload["result"]["readiness"]["garage"]["state"] == "available"
     assert payload["result"]["journal_pending"] == 0

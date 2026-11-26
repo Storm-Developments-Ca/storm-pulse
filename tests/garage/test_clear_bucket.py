@@ -1,21 +1,9 @@
 """Tests for stormpulse.garage.jobs.clear_bucket.run_clear_bucket.
 
-The clear is a self-converging drain loop: each round lists a page from
-the front, deletes it in small batches, and re-lists until the list comes
-back empty. The fake client below is therefore STATEFUL - list reflects
-what delete removed - because that is the only way to exercise convergence.
-
-Branches covered:
-
-- auth_failed     (ListObjectsV2, the credential proof, raises S3AuthError)
-- clear_stalled   (persistent transport error, or a permanently stuck object)
-- empty bucket    (List returns no objects)
-- success         (clean drain across one or many list rounds)
-- transient tolerance (a delete times out but the loop still converges) - the
-  regression for the "0B in real time yet 'timed out'" bug
-- bytes_freed / object counts reported, counting up
-
-Plus integration with agent dispatch via make_clear_bucket_handler.
+The clear is a self-converging drain loop, so the fake client is stateful:
+list reflects what delete removed. Covers auth_failed, clear_stalled, empty
+bucket, single- and multi-round success, a timed-out delete that still
+converges, counting-up progress, and dispatch via make_clear_bucket_handler.
 """
 
 from __future__ import annotations
@@ -26,12 +14,12 @@ from typing import Any
 import pytest
 
 from stormpulse.commands.jobs import JobOutcome
+from stormpulse.garage.config import GarageConfig
 from stormpulse.garage.jobs.clear_bucket import (
     make_clear_bucket_handler,
     run_clear_bucket,
     run_clear_bucket_credential_less,
 )
-from stormpulse.garage.config import GarageConfig
 from stormpulse.garage.s3 import (
     DeleteResult,
     ListResult,
@@ -43,7 +31,7 @@ from stormpulse.garage.s3 import (
     S3ObjectEntry,
 )
 
-_PREFIX = "f1dc32249aa1d80a"  # Storm's 16-char garage_bucket_id
+_PREFIX = "f1dc32249aa1d80a"  # the control plane's 16-char garage_bucket_id
 
 # ---------------------------------------------------------------------------
 # Test scaffolding
@@ -51,27 +39,13 @@ _PREFIX = "f1dc32249aa1d80a"  # Storm's 16-char garage_bucket_id
 
 
 class _FakeS3Client:
-    """Stateful in-memory bucket modelling the drain loop's list/delete.
+    """Stateful in-memory bucket: list returns what delete has not removed.
 
-    ``list_objects_v2`` returns the currently-remaining keys (up to
-    ``max_keys``); ``delete_objects`` removes them. An empty list is thus
-    reached only when every object is genuinely gone, which is exactly the
-    convergence signal the loop relies on.
-
-    Failure injection:
-    - ``list_raises``: raised on every list call.
-    - ``stuck_keys``: keys DeleteObjects always reports as errors and never
-      removes (a permission/lock failure that can't be retried away).
-    - ``delete_raises_times``: raise a transport S3Error on the first N
-      delete calls (a transient timeout).
-    - ``delete_frees_before_raise``: when raising, still remove the keys
-      from state first, modelling "Garage deleted server-side but the
-      response timed out" - the precise shape of the reported bug.
-    - ``uploads``: in-flight multipart uploads. Modelled because an empty
-      object list is NOT proof the bucket holds nothing: MPU parts are
-      resident but invisible to ListObjectsV2.
-    - ``uploads_list_raises``: raised on every list-uploads call, so the
-      "cannot confirm" branch is reachable.
+    Injection: ``list_raises``; ``stuck_keys`` (never deleted);
+    ``delete_raises_times`` (first N deletes raise transport S3Error);
+    ``delete_frees_before_raise`` (deleted server-side, response timed out);
+    ``uploads`` (MPU parts invisible to ListObjectsV2); ``uploads_list_raises``
+    (reaches the "cannot confirm" branch).
     """
 
     def __init__(
@@ -103,8 +77,7 @@ class _FakeS3Client:
             raise self._uploads_list_raises
         return MultipartListResult(
             uploads=[
-                MultipartUpload(key=k, upload_id=v)
-                for k, v in self._uploads.items()
+                MultipartUpload(key=k, upload_id=v) for k, v in self._uploads.items()
             ],
             is_truncated=False,
         )
@@ -197,7 +170,7 @@ async def test_auth_failure_returns_auth_failed_outcome() -> None:
     assert "Admin secret" in outcome.extras["error"]
     assert client.delete_calls == []
     # The modal leaves "0 objects" the instant the job starts, before the
-    # first (failing) list, so the customer never sees a frozen loader.
+    # first (failing) list, so the caller never sees a frozen loader.
     assert progress.events[0][0] == "running"
 
 
@@ -475,14 +448,25 @@ class _FakeAdmin:
         self.delete_key_result: tuple[bool, str] = (True, "")
 
     def create_key(
-        self, *, admin_url: str, admin_token: str, name: str,
+        self,
+        *,
+        admin_url: str,
+        admin_token: str,
+        name: str,
     ) -> tuple[dict[str, Any] | None, str]:
         self.calls.append(("create_key", {"name": name}))
         return self.create_key_result
 
     def allow_bucket_key(
-        self, *, admin_url: str, admin_token: str, bucket_ref: str,
-        access_key_id: str, read: bool, write: bool, owner: bool = False,
+        self,
+        *,
+        admin_url: str,
+        admin_token: str,
+        bucket_ref: str,
+        access_key_id: str,
+        read: bool,
+        write: bool,
+        owner: bool = False,
     ) -> tuple[bool, str]:
         self.calls.append(
             (
@@ -499,8 +483,13 @@ class _FakeAdmin:
         return self.allow_result
 
     def add_bucket_alias_local(
-        self, *, admin_url: str, admin_token: str, bucket_ref: str,
-        access_key_id: str, local_alias: str,
+        self,
+        *,
+        admin_url: str,
+        admin_token: str,
+        bucket_ref: str,
+        access_key_id: str,
+        local_alias: str,
     ) -> tuple[bool, str]:
         self.calls.append(
             (
@@ -515,7 +504,11 @@ class _FakeAdmin:
         return self.alias_result
 
     def delete_key(
-        self, *, admin_url: str, admin_token: str, access_key_id: str,
+        self,
+        *,
+        admin_url: str,
+        admin_token: str,
+        access_key_id: str,
     ) -> tuple[bool, str]:
         self.calls.append(("delete_key", {"access_key_id": access_key_id}))
         return self.delete_key_result
@@ -538,22 +531,30 @@ def _patch_admin(monkeypatch: pytest.MonkeyPatch, fake: _FakeAdmin) -> None:
 
 
 def _patch_s3_client(
-    monkeypatch: pytest.MonkeyPatch, client: _FakeS3Client,
+    monkeypatch: pytest.MonkeyPatch,
+    client: _FakeS3Client,
 ) -> dict[str, str]:
     """Substitute the GarageS3Client constructor; record the creds it got."""
     seen: dict[str, str] = {}
 
     def fake_ctor(
-        *, endpoint: str, region: str, access_key: str, secret_key: str,
+        *,
+        endpoint: str,
+        region: str,
+        access_key: str,
+        secret_key: str,
     ) -> _FakeS3Client:
         seen.update(
-            endpoint=endpoint, region=region,
-            access_key=access_key, secret_key=secret_key,
+            endpoint=endpoint,
+            region=region,
+            access_key=access_key,
+            secret_key=secret_key,
         )
         return client
 
     monkeypatch.setattr(
-        "stormpulse.garage.jobs.clear_bucket.GarageS3Client", fake_ctor,
+        "stormpulse.garage.jobs.clear_bucket.GarageS3Client",
+        fake_ctor,
     )
     return seen
 
@@ -592,11 +593,14 @@ async def test_credential_less_mints_grants_aliases_clears_destroys(
     assert outcome.extras["manual_cleanup_required"] == []
     # Full sequence, key destroyed last.
     assert fake.names() == [
-        "create_key", "allow_bucket_key", "add_bucket_alias_local", "delete_key",
+        "create_key",
+        "allow_bucket_key",
+        "add_bucket_alias_local",
+        "delete_key",
     ]
     # The key is granted on the bucket ID, the clear runs via the
     # key-scoped alias (S3 addresses by name, never id), and the alias
-    # carries the agent-side purge name, never a customer-chosen one.
+    # carries the agent-side purge name, never an owner-chosen one.
     assert fake.calls[1][1]["bucket_ref"] == _PREFIX
     alias = fake.calls[2][1]["local_alias"]
     assert alias == f"{_PREFIX[:8]}-purge"
@@ -698,7 +702,8 @@ async def test_credential_less_clear_failure_still_destroys_key(
 
 @pytest.mark.asyncio
 async def test_credential_less_leak_logged_when_clear_raises(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The leaked-key trail must survive the raise path, not just the return path."""
     fake = _FakeAdmin()
@@ -744,7 +749,7 @@ async def test_credential_less_leaked_key_is_loud_in_result(
 async def test_clear_reports_an_in_flight_upload_and_does_not_abort_it() -> None:
     """Objects drain; the upload is named, kept, and the fix is spelled out.
 
-    Fail-safe KEEP. An upload seconds old is a live customer operation, so the
+    Fail-safe KEEP. An upload seconds old is a live tenant operation, so the
     ordinary clear reports it rather than destroying it.
     """
     client = _FakeS3Client(objects={"a.bin": 10}, uploads={"inflight.bin": "u-1"})
@@ -799,7 +804,7 @@ async def test_an_unreachable_upload_check_reports_unknown_not_zero() -> None:
 
 @pytest.mark.asyncio
 async def test_wall_clock_backstop_is_thirty_minutes() -> None:
-    # The number a customer reads in the give-up message. Ten minutes was
+    # The number a bucket owner reads in the give-up message. Ten minutes was
     # short for a bucket in the tens of thousands of objects; thirty is the
     # deliberate window, and the give-up shape must survive the change.
     from stormpulse.garage.jobs import clear_bucket as mod
@@ -808,14 +813,12 @@ async def test_wall_clock_backstop_is_thirty_minutes() -> None:
 
 
 @pytest.mark.asyncio
-async def test_wall_clock_gives_up_with_the_freed_count(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The clock reads "just started" for the first round and "past the cap"
-    # from then on, so exactly one round runs before the backstop trips. The
-    # outcome is the stalled shape naming the real cap, and it carries the
-    # count freed by the round in flight (freed stays freed; a re-run
-    # resumes), not a crash and not a success. The reading is faked rather
-    # than the cap lowered: a cap of zero raced the wall clock and passed or
-    # failed on how fast the machine was.
+async def test_wall_clock_gives_up_with_the_freed_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The clock reads "just started" once, then "past the cap", so one round
+    # runs before the backstop trips: stalled, with that round's freed count.
+    # Faked clock, not a zero cap: a zero cap raced the wall clock.
     from stormpulse.garage.jobs import clear_bucket as mod
 
     readings = iter([0.0])

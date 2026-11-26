@@ -1,14 +1,9 @@
 """Handler for ``garage_set_account_key_create_bucket`` via the admin HTTP API.
 
-The count-backstop lever. The website dispatches this with an
-account key's ``access_key_id`` and ``enable`` (``true``/``false``); the handler
-POSTs ``UpdateKey`` to set or clear the key-level ``allow_create_bucket`` flag.
-Off past the per-account bucket-count rail, back on when room opens.
-
-The admin token is the node's, resolved from config and bound in by the factory
-builder, never sent over the wire (ADR buckets/000). If the admin API is not
-configured the handler fails loudly rather than leaving the flag in an unknown
-state.
+The count backstop: ``UpdateKey`` clears ``allow_create_bucket`` past the
+per-account bucket-count rail and sets it when room opens. The admin token is
+the node's secret, never sent over the wire. No admin API configured
+fails loudly rather than leaving the flag unknown.
 """
 
 from __future__ import annotations

@@ -1,15 +1,9 @@
-"""Readiness resolution: the four-state model and dependency checks (P2, CORE-007).
+"""Readiness resolution: the four-state model and dependency checks (CORE-007).
 
-Framework layer. Derives an integration's ``available`` / ``configured`` /
-``enabled`` / ``ready`` state and, when asked to probe, the live status of each
-capability it declares. The states up to ``enabled`` are derived with **no host
-I/O** so ``config check`` can use them; only the ``ready`` step touches the host,
-and it does so through the integration's ``preconditions`` (single-sourced, I8),
-optionally refined by a ``readiness`` probe.
-
-The dependency resolver enforces "capability, not id" (I9): a requirement is
-satisfied only when the target reaches the requested state AND the named
-capability is live.
+``available`` / ``configured`` / ``enabled`` need no host I/O, so ``config
+check`` can use them; only ``ready`` probes, via ``preconditions`` plus an
+optional ``readiness`` probe. A requirement is met by a live capability at the
+requested state, never by an id (I9).
 """
 
 from __future__ import annotations
@@ -35,10 +29,9 @@ from stormpulse.sdk import (
     ReadinessState,
 )
 
-# Host-provided meta-capabilities and the set this Pulse version actually offers.
-# In P2 neither the command surface (P4) nor the external-state surface (P3) is
-# offered, so both resolve "unmet" with an honest message (C14/I14). This is the
-# forward-safe hook the #7 SDK-version design lands on.
+# Host meta-capabilities and the set this Pulse version offers. Neither the
+# command surface nor the external-state surface is offered yet, so both
+# resolve "unmet" with an honest message (C14/I14).
 HOST_CAPABILITIES: frozenset[str] = frozenset(
     {"pulse.integration.commands.v1", "pulse.integration.state.v1"}
 )

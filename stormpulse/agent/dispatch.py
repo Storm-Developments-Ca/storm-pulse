@@ -217,12 +217,9 @@ def _verify_typed_payload[PayloadT](
         )
     except AuthError as exc:
         logger.warning("Auth failed for %s: %s", envelope.id, exc)
-        # Dropping a refused envelope on the wire is correct: a forgery
-        # gets no answer. Dropping it from the record is not. This emit
-        # is the only witness that someone tried, and the agent is the
-        # only place that can see it. The envelope id is untrusted here
-        # (nothing about this message verified), so it is capped before
-        # it rides the wire as an opaque ref.
+        # A forgery gets no answer, but it is recorded: only the agent can see
+        # the attempt. The envelope id is unverified, so it is capped before it
+        # rides the wire as an opaque ref.
         events.emit(
             "signature_failure",
             source="auth",
@@ -263,11 +260,9 @@ async def _run_subprocess_command(
         )
     except (CommandError, ParamValidationError) as exc:
         logger.warning("Command error for %s: %s", request_id, exc)
-        # A CommandError here means the name was not in the registry: the
-        # agent was asked to run something outside its whitelist, which is
-        # the invariant that makes this fleet auditable. That is a security
-        # signal and it alarms. A ParamValidationError is an ordinary bad
-        # request against a command that does exist, so it stays quiet.
+        # CommandError: a name outside the whitelist, a security signal that
+        # alarms. ParamValidationError is an ordinary bad request against a
+        # real command, so it stays quiet.
         if isinstance(exc, CommandError):
             emit_whitelist_rejection(payload.command, request_id, str(exc))
         cmd_def = agent.registry.get(payload.command)
@@ -429,11 +424,9 @@ async def dispatch_long_running(
         await agent.job_manager.send_now(make(agent.config.agent.id, failure))
         return
 
-    # Quota admission ceiling. A metrics-tick storm re-dispatches the same set_quota
-    # mismatches every ~5s; past one execution wave the JobManager sheds them as
-    # agent_overloaded rather than growing an unbounded accepted-but-queued
-    # backlog. The manager owns the quota-command identity and the ceiling; this
-    # path just asks. Runs no handler and mutates no state on rejection.
+    # Quota admission ceiling: metrics ticks re-dispatch the same set_quota every
+    # ~5s, so past one wave the JobManager sheds them as agent_overloaded instead
+    # of queueing without bound. A rejection runs no handler and mutates nothing.
     if agent.job_manager.should_shed_quota(payload.command):
         logger.warning(
             "Shedding %r (request %s): quota admission ceiling reached",

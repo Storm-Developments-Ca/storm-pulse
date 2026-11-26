@@ -27,7 +27,7 @@ against each other, the lower number wins.
 Extendability takes the second seat, in the maintainer's words: "simplicity
 swapped out for extendability." The reason is structural. A control plane is
 one product surface its owner controls end to end and redeploys whole. The
-agent is a substrate that runs on every host Storm operates and must grow new
+agent is a substrate that runs on every host in the fleet and must grow new
 capability without a redeploy of the whole:
 a Feature per external system (CORE-000, CORE-005), a signed and sealed
 external integration a private repository can contribute (CORE-007), a

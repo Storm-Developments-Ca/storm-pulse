@@ -130,10 +130,8 @@ class TestGarageLoopEnabled:
     @pytest.mark.asyncio
     async def test_collects_before_first_wait(self, tmp_path: Path) -> None:
         """First action in the loop must be collect, not sleep."""
-        # Long push interval so the loop's first sleep is effectively forever:
-        # this proves collect runs BEFORE the first wait, not that it eventually
-        # runs. The state loop now rides the metrics-push cadence (no per-garage
-        # interval knob), so the interval lives on the metrics config.
+        # Long push interval makes the first sleep effectively forever, proving
+        # collect runs BEFORE it. The state loop rides the metrics-push cadence.
         config = _make_config(
             tmp_path, garage=_garage_cfg(tmp_path), metrics_push_interval=600
         )

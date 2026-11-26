@@ -1,5 +1,5 @@
 """Readiness graph: state derivation, single-sourced baseline, capability/dependency
-resolution, host-capability honesty, and provider disjointness (P2, CORE-007)."""
+resolution, host-capability honesty, and provider disjointness (CORE-007)."""
 
 from __future__ import annotations
 
@@ -182,7 +182,7 @@ def test_dependency_unmet_when_state_too_low() -> None:
 
 
 def test_host_capability_not_offered_reports_honestly() -> None:
-    # C14/I14: P2 offers neither command nor state host capability.
+    # C14/I14: neither the command nor the state host capability is offered yet.
     for token in ("pulse.integration.commands.v1", "pulse.integration.state.v1"):
         status = resolve_host_capability(token)
         assert status.liveness is CapabilityLiveness.UNMET

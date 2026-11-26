@@ -1,15 +1,9 @@
 """Per-mutation forward / verify / inverse (the CORE-007 D5 inverse table in code).
 
-Framework layer. Each mutation kind builds a ``Step`` whose pre-image is captured
-*before* any host change (I3). ``build_step`` never mutates the host; the returned
-closures do. Best-effort kinds (systemd, caddy, restart) are marked ``atomic=False``
-so the engine's preview can label them honestly (I6).
-
-Each step also carries the raw pre-image bytes and a ``recover_path``/``recover_mode``
-for the file-based kinds, so a fresh process (``doctor`` after a crash) can restore
-the pre-apply state from the durable journal without the original process's memory.
-File-based kinds are recoverable out-of-process; provider- and service-manager kinds
-(caddy, restart) are recorded but marked not auto-recoverable.
+Pre-images are captured before any host change (I3); ``build_step`` never
+mutates, its closures do. Best-effort kinds are ``atomic=False`` so previews
+say so (I6). File kinds carry pre-image bytes and ``recover_path``/``recover_mode``
+so ``doctor`` can restore after a crash; caddy and restart are not auto-recovered.
 """
 
 from __future__ import annotations
@@ -73,7 +67,12 @@ def _sha256(data: bytes) -> str:
 
 def _resolve_under(base: Path, rel_target: str) -> Path:
     """Resolve ``rel_target`` under a host-owned base, rejecting escape."""
-    if not rel_target or rel_target.startswith("/") or "\\" in rel_target or "\x00" in rel_target:
+    if (
+        not rel_target
+        or rel_target.startswith("/")
+        or "\\" in rel_target
+        or "\x00" in rel_target
+    ):
         raise WizardError(f"illegal install target {rel_target!r}")
     parts = Path(rel_target).parts
     if any(part in (".", "..") for part in parts):
@@ -191,7 +190,7 @@ def _build_caddy_drop_in(m: CaddyDropIn, env: ApplyEnv) -> Step:
     if provider is None:
         raise WizardError(
             f"no provider registered for {_CADDY_CAPABILITY} "
-            "(the real provider lands with buckets-gate, P5)"
+            "(no integration provides it on this host)"
         )
     pre = provider.capture(m, env)
 

@@ -1,20 +1,10 @@
-"""Garage wire harness: a real Garage, the real admin API, the real S3 endpoint.
+"""Garage wire harness: real Garage, real admin API, real S3 endpoint, no mocks.
 
-Mocks nothing. The tier's contract lives in ``tests/wire/conftest.py``; this
-file is the Garage half of it.
-
-Self-provisioning, like the storm-buckets-guard harness: on first use it mints
-its own key and bucket inside the running test Garage via ``docker exec``, and
-feeds them to every test. No env vars to set, no secrets to source, nothing
-committed.
-
-Provisioning runs **out of band** (the Garage CLI, over ``docker exec``) on
-purpose. The admin API is the thing under test; bootstrapping the tests with
-it would make a broken admin API look like a broken harness.
-
-Run it::
-
-    make garage-up && make test-garage-wire
+The Garage half of ``tests/wire/conftest.py``. Self-provisioning: mints its own
+key and bucket via the Garage CLI over ``docker exec``, so no env vars or
+secrets. Out of band on purpose: bootstrapping with the admin API under test
+would make a broken API look like a broken harness.
+Run: ``make garage-up && make test-garage-wire``
 """
 
 from __future__ import annotations
@@ -117,7 +107,9 @@ class WireEnv:
 def _require_container() -> None:
     status = garage_cli("status")
     if status.returncode != 0:
-        raise RuntimeError(f"{_UP_HINT}\n\ngarage status said:\n{status.stderr.strip()}")
+        raise RuntimeError(
+            f"{_UP_HINT}\n\ngarage status said:\n{status.stderr.strip()}"
+        )
 
 
 def _apply_layout_if_unassigned() -> None:
@@ -149,8 +141,7 @@ def _mint_key() -> tuple[str, str]:
 
     Resolved by name through ``key list`` then ``key info --show-secret``,
     because Garage permits duplicate key NAMES: the id is the identity, the
-    name never is (the same rule that makes local aliases unusable as ids,
-    core/buckets-customer-truth.md).
+    name never is (the same rule that makes local aliases unusable as ids).
     """
     listing = garage_cli("key", "list")
     existing = next(
@@ -217,7 +208,7 @@ class WireBucket:
 
     ``name`` is the global alias, the only thing S3 addresses. ``id`` is
     Garage's full 64-char bucket id, the only thing the admin API's mutating
-    endpoints accept (Storm's 16-char id is its prefix). Conflating them is
+    endpoints accept (the control plane's 16-char id is its prefix). Conflating them is
     the alias-as-id bug; keeping both on one object makes each call site say
     which one it means.
     """
@@ -239,8 +230,14 @@ def bucket(wire: WireEnv) -> Iterator[WireBucket]:
     if created.returncode != 0:
         raise RuntimeError(f"bucket create failed:\n{created.stderr}")
     garage_cli(
-        "bucket", "allow", "--read", "--write", "--owner", name,
-        "--key", wire.access_key,
+        "bucket",
+        "allow",
+        "--read",
+        "--write",
+        "--owner",
+        name,
+        "--key",
+        wire.access_key,
     )
     full_id = bucket_info_cli(name).get("Bucket", "")
     if len(full_id) != 64:
@@ -249,8 +246,10 @@ def bucket(wire: WireEnv) -> Iterator[WireBucket]:
         yield WireBucket(name=name, id=full_id)
     finally:
         client = GarageS3Client(
-            endpoint=wire.s3_endpoint, region=wire.region,
-            access_key=wire.access_key, secret_key=wire.secret_key,
+            endpoint=wire.s3_endpoint,
+            region=wire.region,
+            access_key=wire.access_key,
+            secret_key=wire.secret_key,
         )
         try:
             page = client.list_objects_v2(name, max_keys=1000)
@@ -275,10 +274,17 @@ def put_object(wire: WireEnv, bucket: str, key: str, body: bytes) -> None:
     """
     proc = subprocess.run(
         [
-            "curl", "-sS", "--fail-with-body",
-            "--aws-sigv4", f"aws:amz:{wire.region}:s3",
-            "--user", f"{wire.access_key}:{wire.secret_key}",
-            "-X", "PUT", "--data-binary", "@-",
+            "curl",
+            "-sS",
+            "--fail-with-body",
+            "--aws-sigv4",
+            f"aws:amz:{wire.region}:s3",
+            "--user",
+            f"{wire.access_key}:{wire.secret_key}",
+            "-X",
+            "PUT",
+            "--data-binary",
+            "@-",
             f"{wire.s3_endpoint}/{bucket}/{key}",
         ],
         input=body,
@@ -301,11 +307,22 @@ def put_object_with_declared_hash(
     """
     proc = subprocess.run(
         [
-            "curl", "-s", "-o", "/dev/null", "-w", "%{http_code}",
-            "--aws-sigv4", f"aws:amz:{wire.region}:s3",
-            "--user", f"{wire.access_key}:{wire.secret_key}",
-            "-H", f"x-amz-content-sha256: {declared_sha256}",
-            "-X", "PUT", "--data-binary", "@-",
+            "curl",
+            "-s",
+            "-o",
+            "/dev/null",
+            "-w",
+            "%{http_code}",
+            "--aws-sigv4",
+            f"aws:amz:{wire.region}:s3",
+            "--user",
+            f"{wire.access_key}:{wire.secret_key}",
+            "-H",
+            f"x-amz-content-sha256: {declared_sha256}",
+            "-X",
+            "PUT",
+            "--data-binary",
+            "@-",
             f"{wire.s3_endpoint}/{bucket}/{key}",
         ],
         input=body,
@@ -323,10 +340,16 @@ def start_upload(wire: WireEnv, bucket: str, key: str) -> str:
     """
     proc = subprocess.run(
         [
-            "curl", "-sS", "--fail-with-body",
-            "--aws-sigv4", f"aws:amz:{wire.region}:s3",
-            "--user", f"{wire.access_key}:{wire.secret_key}",
-            "-X", "POST", f"{wire.s3_endpoint}/{bucket}/{key}?uploads",
+            "curl",
+            "-sS",
+            "--fail-with-body",
+            "--aws-sigv4",
+            f"aws:amz:{wire.region}:s3",
+            "--user",
+            f"{wire.access_key}:{wire.secret_key}",
+            "-X",
+            "POST",
+            f"{wire.s3_endpoint}/{bucket}/{key}?uploads",
         ],
         capture_output=True,
         timeout=30,
@@ -344,12 +367,21 @@ def upload_part(
     """Upload one part of an in-flight multipart upload. Returns the status."""
     proc = subprocess.run(
         [
-            "curl", "-s", "-o", "/dev/null", "-w", "%{http_code}",
-            "--aws-sigv4", f"aws:amz:{wire.region}:s3",
-            "--user", f"{wire.access_key}:{wire.secret_key}",
-            "-X", "PUT", "--data-binary", "@-",
-            f"{wire.s3_endpoint}/{bucket}/{key}"
-            f"?partNumber=1&uploadId={upload_id}",
+            "curl",
+            "-s",
+            "-o",
+            "/dev/null",
+            "-w",
+            "%{http_code}",
+            "--aws-sigv4",
+            f"aws:amz:{wire.region}:s3",
+            "--user",
+            f"{wire.access_key}:{wire.secret_key}",
+            "-X",
+            "PUT",
+            "--data-binary",
+            "@-",
+            f"{wire.s3_endpoint}/{bucket}/{key}?partNumber=1&uploadId={upload_id}",
         ],
         input=body,
         capture_output=True,
@@ -361,14 +393,14 @@ def upload_part(
 def abort_upload(wire: WireEnv, bucket: str, key: str, upload_id: str) -> None:
     """Abort an in-flight upload. Used by tests to clean up after themselves."""
     GarageS3Client(
-        endpoint=wire.s3_endpoint, region=wire.region,
-        access_key=wire.access_key, secret_key=wire.secret_key,
+        endpoint=wire.s3_endpoint,
+        region=wire.region,
+        access_key=wire.access_key,
+        secret_key=wire.secret_key,
     ).abort_multipart_upload(bucket, key, upload_id)
 
 
-def s3_create_bucket(
-    wire: WireEnv, access_key: str, secret_key: str, name: str
-) -> int:
+def s3_create_bucket(wire: WireEnv, access_key: str, secret_key: str, name: str) -> int:
     """Attempt an S3 CreateBucket with the given key. Returns the HTTP status.
 
     The account-key tier backstop is an S3-endpoint fact: a key minted without
@@ -378,10 +410,19 @@ def s3_create_bucket(
     """
     proc = subprocess.run(
         [
-            "curl", "-s", "-o", "/dev/null", "-w", "%{http_code}",
-            "--aws-sigv4", f"aws:amz:{wire.region}:s3",
-            "--user", f"{access_key}:{secret_key}",
-            "-X", "PUT", f"{wire.s3_endpoint}/{name}",
+            "curl",
+            "-s",
+            "-o",
+            "/dev/null",
+            "-w",
+            "%{http_code}",
+            "--aws-sigv4",
+            f"aws:amz:{wire.region}:s3",
+            "--user",
+            f"{access_key}:{secret_key}",
+            "-X",
+            "PUT",
+            f"{wire.s3_endpoint}/{name}",
         ],
         capture_output=True,
         timeout=30,
@@ -412,10 +453,20 @@ def seed_objects(
         enc = "/".join(quote(seg, safe="") for seg in key.split("/"))
         proc = subprocess.run(
             [
-                "curl", "-s", "-o", "/dev/null", "-w", "%{http_code}",
-                "--aws-sigv4", f"aws:amz:{wire.region}:s3",
-                "--user", f"{wire.access_key}:{wire.secret_key}",
-                "-X", "PUT", "--data-binary", "@-",
+                "curl",
+                "-s",
+                "-o",
+                "/dev/null",
+                "-w",
+                "%{http_code}",
+                "--aws-sigv4",
+                f"aws:amz:{wire.region}:s3",
+                "--user",
+                f"{wire.access_key}:{wire.secret_key}",
+                "-X",
+                "PUT",
+                "--data-binary",
+                "@-",
                 f"{wire.s3_endpoint}/{bucket}/{enc}",
             ],
             input=body,
@@ -434,8 +485,10 @@ def seed_objects(
 def drain_bucket(wire: WireEnv, bucket: str) -> None:
     """Delete every object in a bucket across all pages. Teardown for big seeds."""
     client = GarageS3Client(
-        endpoint=wire.s3_endpoint, region=wire.region,
-        access_key=wire.access_key, secret_key=wire.secret_key,
+        endpoint=wire.s3_endpoint,
+        region=wire.region,
+        access_key=wire.access_key,
+        secret_key=wire.secret_key,
     )
     token = None
     while True:

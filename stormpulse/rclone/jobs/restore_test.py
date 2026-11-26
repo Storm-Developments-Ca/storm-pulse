@@ -1,16 +1,9 @@
-"""Handler for ``rclone_restore_test``: prove data comes back from Storm.
+"""Handler for ``rclone_restore_test``: prove data comes back from the bucket.
 
-Builds a manifest (``rclone lsjson``), selects a segmented sample - the
-largest object, the smallest non-empty object, and one object per
-top-level folder, capped at a fixed total - copies each to a scratch
-prefix in the same bucket, verifies the whole set with ``rclone check
---download``, and deletes the prefix in a ``finally``.
-
-The segments cover the two failure modes that actually differ: the
-largest object exercises size-related transfer handling (multipart,
-large-object paths), and one object per folder catches structural bugs
-(a dropped or mis-pathed folder), without the sample count scaling
-unboundedly on a bucket with thousands of folders.
+Samples the largest object (multipart paths), the smallest non-empty one,
+and one per top-level folder (structural bugs), capped. Copies them to a
+scratch prefix, runs ``rclone check --download``, deletes the prefix in a
+``finally``.
 """
 
 from __future__ import annotations
@@ -124,7 +117,7 @@ async def run_restore_test(
     finally:
         cleanup_ok = await _purge_scratch(config, env, bucket)
     if not cleanup_ok:
-        # Leftover scratch is customer-visible clutter in their own bucket.
+        # Leftover scratch is visible clutter in the account's own bucket.
         logger.error(
             "restore-test scratch prefix %s/%s could not be deleted; purge it manually",
             bucket,
@@ -266,7 +259,7 @@ async def _round_trip(
         "running",
         len(samples) + 1,
         total_steps,
-        "Verifying restored copies against the Storm copies",
+        "Verifying restored copies against the source copies",
     )
     include_filters: list[str] = []
     for path, _size, _reason in samples:

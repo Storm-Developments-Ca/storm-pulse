@@ -11,16 +11,10 @@ logger = logging.getLogger(__name__)
 
 
 def discover_garage(config: GarageConfig | None) -> GarageState | None:
-    """Detect if this is a Garage node and return initial state.
+    """Detect a Garage node and return its initial state for the register payload.
 
-    Returns None if:
-    - config.garage is None (no [garage] section)
-    - config.garage.enabled is False
-    - config_path doesn't exist on disk
-    - garage status fails or returns no nodes
-
-    Called once during registration to include initial state in the
-    register payload.
+    None when there is no enabled ``[garage]`` section, ``config_path`` is
+    missing, or ``garage status`` fails or returns no nodes.
     """
     if config is None:
         return None

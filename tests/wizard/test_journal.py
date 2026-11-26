@@ -1,4 +1,4 @@
-"""Durable journal + crash recovery (P2 §15): journal is fsynced before each
+"""Durable journal + crash recovery (CORE-007): journal is fsynced before each
 forward, a committed apply leaves no journal, an interrupted apply leaves a
 recoverable one, and recovery restores the pre-apply state out-of-process."""
 
@@ -116,7 +116,9 @@ def test_recover_reports_provider_kinds_as_manual(tmp_path: Path) -> None:
     env = _env(tmp_path)
     journal = Journal(env.state_dir)
     with wizard_lock(env.state_dir):
-        journal.begin(agent_id="a", integration_id="buckets_gate", sdk_api=SDK_API, summary="s")
+        journal.begin(
+            agent_id="a", integration_id="buckets_gate", sdk_api=SDK_API, summary="s"
+        )
         journal.record(
             index=0,
             kind="caddy_drop_in",
@@ -146,10 +148,22 @@ def test_multi_step_recovery_is_reverse_order(tmp_path: Path) -> None:
     journal = Journal(env.state_dir)
     with wizard_lock(env.state_dir):
         journal.begin(agent_id="a", integration_id="demo", sdk_api=SDK_API, summary="s")
-        journal.record(index=0, kind="claim_toml_section", target="demo",
-                       recover_path=str(env.config_path), pre_image=original, recover_mode=0o644)
-        journal.record(index=1, kind="install_file", target="other",
-                       recover_path=str(other), pre_image=other_original, recover_mode=0o644)
+        journal.record(
+            index=0,
+            kind="claim_toml_section",
+            target="demo",
+            recover_path=str(env.config_path),
+            pre_image=original,
+            recover_mode=0o644,
+        )
+        journal.record(
+            index=1,
+            kind="install_file",
+            target="other",
+            recover_path=str(other),
+            pre_image=other_original,
+            recover_mode=0o644,
+        )
         env.config_path.write_bytes(b"mutated-1\n")
         other.write_bytes(b"mutated-2\n")
     result = recover(env.state_dir)

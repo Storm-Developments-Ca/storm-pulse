@@ -1,8 +1,6 @@
-# Pre-commit hooks: ruff lint + format, plus the `make check` umbrella
-# (mypy strict + fitness functions + import topology).
-#
+# Ruff lint + format, then `make check` (mypy strict, fitness, import topology).
 # Setup: `pre-commit install` once after cloning.
-# Bypass (use sparingly, fix-forward preferred): `git commit --no-verify`.
+# Bypass sparingly: `git commit --no-verify`.
 
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit

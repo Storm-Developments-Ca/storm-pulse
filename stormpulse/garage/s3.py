@@ -1,13 +1,9 @@
 """Purpose-built S3 client for Garage's localhost data plane.
 
-Two operations (``list_objects_v2``, ``delete_objects``) plus ``head_bucket``
-for credential pre-flight. Path-style addressing, HTTP by default, no
-retries, no pagination beyond caller-driven loops. boto3 is intentionally
-avoided: a 30MB vendor dep is the wrong shape for an on-host agent.
-
-SigV4 signing is hand-rolled on stdlib + ``cryptography``, verified against
-the AWS-published ``GET-vanilla`` test vectors in
-``tests/garage/test_s3_sigv4.py``.
+``list_objects_v2``, ``delete_objects`` and ``head_bucket`` (credential
+pre-flight); path-style, HTTP, no retries. No boto3: 30MB is the wrong shape
+for an on-host agent. SigV4 is hand-rolled, verified against AWS's
+``GET-vanilla`` vectors in ``tests/garage/test_s3_sigv4.py``.
 """
 
 from __future__ import annotations
@@ -357,7 +353,9 @@ class GarageS3Client:
                 self._host, self._port, timeout=self._timeout
             )
         try:
-            conn.request(method, url_path, body=body or None, headers=headers)  # skylos: ignore[SKY-D216] host/port from operator-owned agent config
+            conn.request(
+                method, url_path, body=body or None, headers=headers
+            )  # skylos: ignore[SKY-D216] host/port from operator-owned agent config
             response = conn.getresponse()
             response_body = response.read()
             status = response.status
@@ -466,11 +464,13 @@ def _parse_delete_response(body: bytes) -> DeleteResult:
                 deleted.append(key)
         elif tag == "Error":
             entry = _sub_texts(child)
-            errors.append(S3ErrorEntry(
-                key=entry.get("Key", ""),
-                code=entry.get("Code", ""),
-                message=entry.get("Message", ""),
-            ))
+            errors.append(
+                S3ErrorEntry(
+                    key=entry.get("Key", ""),
+                    code=entry.get("Code", ""),
+                    message=entry.get("Message", ""),
+                )
+            )
     return DeleteResult(deleted=deleted, errors=errors)
 
 

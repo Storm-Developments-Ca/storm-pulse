@@ -1,8 +1,8 @@
 """Tests for stormpulse.garage.jobs.get_key_buckets.
 
-Read-only: return the buckets an account key owns. Powers
-the dashboard's per-key bucket list and the revoke at-risk split, since Storm
-does not store the key->bucket link.
+Read-only: return the buckets an account key owns. Powers the per-key bucket
+list and the revoke at-risk split, since the control plane stores no
+key->bucket link.
 """
 
 from __future__ import annotations

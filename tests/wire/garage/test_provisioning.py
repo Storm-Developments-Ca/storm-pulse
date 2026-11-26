@@ -1,22 +1,9 @@
 """Provisioning and key rotation against a real Garage.
 
-These are the orchestrations customer accounts are built on: mint a bucket and
-its admin key, mint an account key at a tier, rotate a key by transferring
-every grant to its replacement, and leak-rotate a compromised key by
-snapshotting then reaping it. Every one is a multi-step flow whose correctness
-depends on what Garage actually does with the calls, and the fakes can only
-prove the agent sends the right sequence, not that Garage answers the way the
-convergence reads.
-
-Two claims here are wire-only and load-bearing:
-
-- **Atomicity.** ``provision_bucket`` makes a single ``CreateBucket`` call bind
-  the admin key's local alias AND its read/write/owner grant. A fake asserts
-  the call shape; only Garage proves the alias and the perms both landed.
-- **The tier backstop.** An account key minted without the createBucket
-  capability must be REFUSED an S3 CreateBucket. That refusal happens at
-  Garage's S3 endpoint, nowhere the agent can see, so nothing but the wire
-  proves the tier is real rather than merely recorded.
+Fakes prove the call sequence; only Garage proves the answers. Two wire-only
+claims: ``provision_bucket``'s single ``CreateBucket`` lands both alias and
+read/write/owner grant, and a key minted without createBucket is REFUSED an
+S3 CreateBucket at Garage's endpoint, where the agent cannot see.
 """
 
 from __future__ import annotations
@@ -223,7 +210,9 @@ async def test_account_key_without_create_is_refused_a_bucket_over_s3(
     secret = outcome.extras["new_secret"]
 
     try:
-        status = s3_create_bucket(wire, key_id, secret, f"forbidden-{key_id[2:8].lower()}")
+        status = s3_create_bucket(
+            wire, key_id, secret, f"forbidden-{key_id[2:8].lower()}"
+        )
         assert status == 403, (
             f"a no-create account key was allowed to create a bucket "
             f"(HTTP {status}); the tier backstop is not real"
@@ -347,8 +336,12 @@ async def test_rotation_preserves_a_read_only_tier(wire: WireEnv) -> None:
     )
     ro_key_id = ro.extras["new_key_id"]
     ok, err = admin_api.allow_bucket_key(
-        **wire.admin_kwargs, bucket_ref=full_id, access_key_id=ro_key_id,
-        read=True, write=False, owner=False,
+        **wire.admin_kwargs,
+        bucket_ref=full_id,
+        access_key_id=ro_key_id,
+        read=True,
+        write=False,
+        owner=False,
     )
     assert ok, err
 
@@ -372,7 +365,9 @@ async def test_rotation_preserves_a_read_only_tier(wire: WireEnv) -> None:
         grant = _key_grant(wire, new_key_id, full_id)
         assert grant is not None, "the read-only grant did not transfer"
         assert grant["permissions"] == {
-            "read": True, "write": False, "owner": False,
+            "read": True,
+            "write": False,
+            "owner": False,
         }, f"a read-only tier was escalated on rotation:\n{pretty(grant)}"
     finally:
         admin_api.delete_bucket(**wire.admin_kwargs, bucket_ref=bucket_short)

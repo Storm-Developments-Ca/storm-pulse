@@ -1,4 +1,4 @@
-"""Handler for ``rclone_migrate``: pull the source bucket into the Storm
+"""Handler for ``rclone_migrate``: pull the source bucket into the destination
 bucket. Progress is aggregates only (per-object names are dropped on the
 Runner); resume is re-dispatch, so exit 9 (nothing to transfer) is a success."""
 
@@ -100,11 +100,8 @@ async def run_migrate(
         transfer = _transfer_stats(stats)
         last["bytes"] = done_bytes
         last["objects"] = transfer.objects_current
-        # ``message`` is derived FROM the structured value, never parsed in
-        # parallel with it, so the two can't disagree. It stays because the
-        # generic developer LongRunningModal renders only this string and
-        # knows nothing about the structured fields; dropping it would
-        # regress that surface to silence.
+        # ``message`` is derived from the structured value so they never
+        # disagree; it stays because a generic progress UI renders only it.
         message = f"{transfer.objects_current} of {transfer.objects_total} objects"
         if transfer.eta_seconds is not None:
             message += f", ETA {transfer.eta_seconds}s"
@@ -125,11 +122,8 @@ async def run_migrate(
             "--use-json-log",
             "--stats",
             _STATS_INTERVAL,
-            # rclone emits its periodic stats lines at INFO; its default
-            # level is NOTICE, which suppresses them entirely. Without this
-            # flag the whole stats stream is silent: no live progress, and
-            # the final byte/object totals report as zero (found on the
-            # first real production transfer, 2026-07-09).
+            # Stats lines are INFO and rclone defaults to NOTICE: without
+            # this there is no live progress and final totals read zero.
             "--log-level",
             "INFO",
             env=env,

@@ -1,16 +1,8 @@
 """Tiered keys and grant attach/detach against a real Garage.
 
-``provision_additional_key`` mints an rw/ro key onto an existing bucket;
-``attach``/``detach_account_key`` widen and narrow an account key's reach on a
-bucket. All three end with a read-back that a fake can satisfy by construction,
-so only a real Garage proves the grant that landed is the grant that was asked
-for.
-
-The wire-only claim that matters most here is **narrowing**: attach is a
-precise SET, not just a widen. Re-attaching an owner grant as ``ro`` must strip
-write and owner, which happens through ``DenyBucketKey`` on the complement and
-is exactly the behavior a fake cannot vouch for. Verified against Garage
-v2.3.0: denying write+owner on an owner grant leaves read-only.
+Each flow ends with a read-back a fake satisfies by construction. The key
+wire-only claim is narrowing: re-attaching an owner grant as ``ro`` must strip
+write and owner via ``DenyBucketKey`` on the complement (verified on v2.3.0).
 """
 
 from __future__ import annotations
@@ -106,7 +98,7 @@ async def test_additional_key_lands_exactly_its_tier(
 
     A fake echoes whatever tier was requested; a real read-back is the only
     proof the grant Garage recorded matches the tier. An ro key that quietly
-    got write would let a read-only credential mutate customer data.
+    got write would let a read-only credential mutate tenant data.
     """
     admin_key_id, short, full_id = await _provisioned_bucket(wire)
 

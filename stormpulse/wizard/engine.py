@@ -1,4 +1,4 @@
-"""The wizard mutation engine: preview, apply, verify, receipt, rollback (P2).
+"""The wizard mutation engine: preview, apply, verify, receipt, rollback.
 
 Framework layer. Applies an ``InitPlan``'s mutations in order; each step captures
 its pre-image before mutating (I3). Any forward failure or failed verify triggers
@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import tomllib
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from stormpulse.sdk import SDK_API, InitPlan, Mutation, mutation_kind
 from stormpulse.wizard.env import ApplyEnv
@@ -146,7 +146,7 @@ def apply_plan(plan: InitPlan, env: ApplyEnv, *, agent_id: str) -> MutationRecei
         raise WizardError("plan has no mutations")
 
     done: list[_Done] = []
-    applied_at = datetime.now(timezone.utc).isoformat()
+    applied_at = datetime.now(UTC).isoformat()
 
     def rolled_back_receipt(failure: str) -> MutationReceipt:
         status, records, comp_failures = _rollback(done)
@@ -192,7 +192,9 @@ def apply_plan(plan: InitPlan, env: ApplyEnv, *, agent_id: str) -> MutationRecei
             try:
                 step.forward()
             except Exception as exc:  # noqa: BLE001 - any forward failure rolls the plan back
-                receipt = rolled_back_receipt(f"forward failed on {step.kind.value}: {exc}")
+                receipt = rolled_back_receipt(
+                    f"forward failed on {step.kind.value}: {exc}"
+                )
                 break
             entry.verified = step.verify()
             if not entry.verified:

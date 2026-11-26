@@ -114,14 +114,9 @@ async def run_with_backoff(agent: Agent) -> None:
         if agent.shutdown.is_set():
             break
 
-        # A session that outlived the max backoff was a real, stable
-        # connection: its drop opens a NEW failure era. Real sessions
-        # always end via ConnectionClosed, so the clean-return reset
-        # above never ran and every blip paid the fully-clamped delay
-        # ("attempt 51, 445246s since first failure" - the 2026-07-09
-        # deploy-blackout incident, where each ~10s daphne restart cost
-        # a 60-75s command blackout). Gated on session length, not mere
-        # registration, so a connect-register-drop loop still backs off.
+        # A session that outlived the max backoff was stable, so its drop
+        # starts a fresh backoff; otherwise every server restart pays the
+        # full clamped delay. Gated on length so a connect-drop loop backs off.
         if (
             session_start is not None
             and time.monotonic() - session_start
@@ -245,10 +240,8 @@ def _log_connection_event(
         logger.error("%s: %s", message, exc, exc_info=True)
     else:
         logger.warning("%s: %s", message, exc)
-    # Flap events are recorded here, while disconnected, and shipped once
-    # the next session's events loop drains the buffer - so the flapping
-    # period itself is never a telemetry blind spot (the 45-drops-behind-
-    # a-green-dot lesson, 2026-06-27).
+    # Recorded while disconnected and shipped when the next session drains
+    # the buffer, so a flapping period is never a telemetry blind spot.
     events.emit(
         "reconnect", source="ws", reason=message, error=str(exc), category=category
     )

@@ -1,22 +1,10 @@
 """The integration declaration surface (CORE-007 runtime loader).
 
-An external adapter declares its integration and commands with these types, and
-these types **only** - never the internal ``registry.Integration`` or
-``config.CommandSpec``. The loader translates a declared ``SdkIntegration`` into
-the internal contract at load time.
-
-Foundation-pure (Fn8): this module imports nothing from ``stormpulse`` beyond
-sibling ``stormpulse.sdk`` submodules, and carries no host-mutation primitive.
-The shape mirrors ``config.CommandSpec`` / ``config.ParamDef`` /
-``commands.jobs.JobOutcome`` in full, and the ``__post_init__`` validations are
-mirrored so a private adapter gets the same construction-time footguns the
-built-ins do.
-
-``command_specs_digest`` is the single canonical hash both the release-side
-author (to fill the manifest) and the host (to verify at load) run, so the
-``command_specs_digest`` in a package's manifest cannot drift from what the host
-recomputes. It covers the declarative command surface only; the handler code is
-pinned by the package digest, not here.
+External adapters declare with these types only; the loader translates them to
+the internal registry. Foundation-pure (Fn8). Mirrors ``CommandSpec``,
+``ParamDef`` and ``JobOutcome`` with their validations. ``command_specs_digest``
+runs identically at release and load, so it cannot drift; handlers are pinned
+by the package digest.
 """
 
 from __future__ import annotations
@@ -196,19 +184,9 @@ class SdkCommandSpec:
 class SdkDeploySubject:
     """A deploy subject an Integration contributes (CORE-005 D14, CORE-009 D10).
 
-    What `stormpulse investigate deploy` may look for on a node that enables
-    this Integration, so the node is not hand-told a fact it already knows about
-    itself. Field names mirror the `[investigate.deploy.<subject>]` table
-    exactly, because the node's own table overrides this one field by field and
-    two different vocabularies for one merge is how a precedence rule rots.
-
-    **Data, not a command.** No control-plane allow rule binds to a subject, so
-    this is deliberately absent from `command_specs_digest`: contributing one
-    moves no pin and forces no release order. `specs` is digest-covered because
-    a grant binds to it; this is not, because nothing does.
-
-    A default, never a decree. The operator's table wins, `enabled = false`
-    switches this off, and neither is negotiable from a package.
+    Field names mirror `[investigate.deploy.<subject>]`, which overrides this
+    field by field. Data, not a command: nothing binds to it, so it is outside
+    `command_specs_digest`. The operator's table and `enabled = false` win.
     """
 
     subject: str
@@ -295,15 +273,11 @@ class SdkIntegration:
     specs: Callable[[Any], dict[str, SdkCommandSpec]] | None = None
     capabilities: tuple[Capability, ...] | None = None
     readiness: Callable[[Any], tuple[CapabilityStatus, ...]] | None = None
-    # Optional setup wizard (CORE-007 D5). When present, `stormpulse integration
-    # init <id>` drives it through the host wizard engine (questions -> inspect ->
-    # preview -> transactional apply), so an external adapter is configured with
-    # the same quality as a built-in, not hand-edited into stormpulse.toml.
+    # Optional setup wizard (CORE-007 D5), driven by `stormpulse integration init
+    # <id>` through the host engine, so external adapters configure like built-ins.
     wizard: IntegrationWizard | None = None
-    # Optional deploy subjects (CORE-005 D14). Takes the Integration's own parsed
-    # config, so a subject can be derived from what the operator actually
-    # configured rather than guessed. Data only: never digest-covered, always
-    # overridable by the node's own [investigate.deploy.<subject>] table.
+    # Optional deploy subjects from the parsed config (CORE-005 D14). Data only:
+    # never digest-covered, overridable by [investigate.deploy.<subject>].
     deploy_subjects: Callable[[Any], tuple[SdkDeploySubject, ...]] | None = None
     # Optional components this Integration declares on every register (CORE-011
     # d7), from its parsed config and latest state blob: read-only, no I/O,
@@ -318,13 +292,8 @@ def canonical_digest(payload: Any) -> str:
     """The one hashing convention in this codebase: ``sha256:`` over key-sorted,
     separator-canonical, ASCII-escaped JSON.
 
-    Extracted from ``command_specs_digest`` so a second declared surface can be
-    digested without inventing a second convention (CORE-008 decision 3). The
-    determinism property both callers depend on is stated there: the release
-    author and the host produce identical bytes.
-
-    Callers own what goes IN. This function only guarantees that equal payloads
-    hash equal, on any host, in any process.
+    Shared so a second surface needs no second convention (CORE-008 decision
+    3). Callers own the payload; equal payloads hash equal on any host.
     """
     return (
         "sha256:" + hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()

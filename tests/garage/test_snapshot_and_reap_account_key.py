@@ -1,13 +1,8 @@
 """Tests for stormpulse.garage.jobs.snapshot_and_reap_account_key.
 
-Leak-rotate kill: snapshot the old key's owned buckets, THEN
-delete the key object. The contract Storm's leak flow depends on:
-
-  - snapshot is captured BEFORE the delete (so it survives the kill)
-  - only owned buckets are snapshotted
-  - delete is the key-object delete; success means the key is gone
-  - old already gone (404) -> empty snapshot, success (manual-reclaim fallback)
-  - a failed delete -> failure (do NOT certify gone; retry)
+The leak flow's contract: owned buckets only, snapshotted BEFORE the
+key-object delete; old key gone (404) -> empty snapshot, success; a failed
+delete -> failure, never certified gone.
 """
 
 from __future__ import annotations
@@ -31,7 +26,9 @@ _B2 = "b2" + "0" * 62
 
 def _make_config(*, configured: bool = True) -> GarageConfig:
     return GarageConfig(
-        enabled=True, container_name="garaged", garage_binary="/garage",
+        enabled=True,
+        container_name="garaged",
+        garage_binary="/garage",
         docker_binary="/usr/bin/docker",
         config_path=Path("/opt/garage/garage.toml"),
         admin_url="http://127.0.0.1:3903" if configured else "",
@@ -79,17 +76,24 @@ def _install(monkeypatch):
 
 async def _run(fake, *, config=None) -> JobOutcome:
     return await run_snapshot_and_reap_account_key(
-        progress=_Progress(), garage_config=config or _make_config(), old_key_id=_OLD,
+        progress=_Progress(),
+        garage_config=config or _make_config(),
+        old_key_id=_OLD,
     )
 
 
 @pytest.mark.asyncio
 async def test_snapshots_owned_then_reaps(monkeypatch):
     fake = _install(monkeypatch)
-    fake.key_info = ({"buckets": [
-        _bucket(_B1, owner=True, aliases=["vault"]),
-        _bucket(_B2, owner=False),  # not owned -> excluded
-    ]}, "")
+    fake.key_info = (
+        {
+            "buckets": [
+                _bucket(_B1, owner=True, aliases=["vault"]),
+                _bucket(_B2, owner=False),  # not owned -> excluded
+            ]
+        },
+        "",
+    )
     outcome = await _run(fake)
     assert outcome.success is True
     assert outcome.extras["reaped"] is True
@@ -154,6 +158,10 @@ async def test_unconfigured_admin_fails(monkeypatch):
 def test_factory_requires_old_key_id():
     cfg = _make_config()
     assert make_snapshot_and_reap_account_key_handler(cfg, {}) is None
-    assert make_snapshot_and_reap_account_key_handler(
-        cfg, {"old_key_id": _OLD},
-    ) is not None
+    assert (
+        make_snapshot_and_reap_account_key_handler(
+            cfg,
+            {"old_key_id": _OLD},
+        )
+        is not None
+    )

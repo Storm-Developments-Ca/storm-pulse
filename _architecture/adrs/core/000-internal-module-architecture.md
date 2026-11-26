@@ -19,7 +19,7 @@ kernel is defined. No import rule changed.
 
 ## Context
 
-`stormpulse/` runs on every host Storm operates, as the most privileged process
+`stormpulse/` runs on every host in the fleet, as the most privileged process
 on the box (the rootless-Docker user of
 [CORE-003](003-rootless-install-mode.md), see the
 [Security Architecture](https://git.stormdevelopments.ca/official-public/storm-pulse/wiki/Security-Architecture)).

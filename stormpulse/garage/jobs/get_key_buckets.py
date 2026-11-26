@@ -1,16 +1,9 @@
-"""Handler for ``garage_get_key_buckets``.
+"""Handler for ``garage_get_key_buckets``: read-only ``GetKeyInfo``.
 
-Read-only: return the buckets an account key can reach, by reading the key over
-the admin API (``GetKeyInfo``). Storm does not store the account-key -> bucket
-link (grants live in Garage), so the dashboard's per-key bucket list and its
-revoke at-risk/safe split come from this live read. No mutation, no
-confirmation; an already-gone key (404) returns empty lists.
-
-Two views of the same read (the ``get_bucket_owners`` idiom, mirrored):
-``owned_buckets`` keeps the original owner-only list, and ``bucket_grants``
-carries EVERY grant with its raw read/write/owner booleans, so the dashboard
-can split "owns" from "attached to" (an rw/ro attach is a grant, not
-ownership).
+The control plane stores no key -> bucket links, so the per-key list and
+revoke at-risk split come from this live read. ``owned_buckets`` is
+owner-only; ``bucket_grants`` carries every grant's raw booleans so an
+rw/ro attach reads as a grant, not ownership. A gone key (404) is empty.
 """
 
 from __future__ import annotations

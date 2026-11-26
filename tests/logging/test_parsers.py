@@ -415,11 +415,8 @@ class TestParseStormpulse:
         assert "secret_field" not in result
 
 
-# Captured 2026-05-16 from local Caddy 2.6.2 + internal CA spike at
-# ~/test/caddy_cert_spike/. See README.md there for the capture method.
-# These are the agent-side fixtures: the parser must pass them through
-# with cert-relevant fields preserved so Storm's _detect_caddy_cert_event
-# can classify them.
+# Captured from Caddy 2.6.2 with an internal CA. The parser must pass these
+# through with cert fields intact so the control plane can classify them.
 _REAL_CERTMAGIC_OBTAINED = (
     '{"level":"info","ts":1778971268.8574061,"logger":"tls.obtain",'
     '"msg":"certificate obtained successfully","identifier":"spike.test"}'
@@ -575,14 +572,12 @@ class TestParseCaddyJson:
         # Numeric Caddy ts must be coerced to ISO 8601 with Z suffix.
         assert result["ts"].endswith("Z")
         assert result["ts"].startswith("20")
-        # Message field is what Storm puts on the ServerLog row.
+        # The message field is what the control plane stores as the log row.
         assert result["message"] == "certificate obtained successfully"
 
     def test_cert_lock_passes_through(self) -> None:
-        # Lock events are noise from Storm's classifier perspective, but
-        # the agent's job is to pass them through. Storm's
-        # _detect_caddy_cert_event returns None and the row becomes an
-        # unclassified ServerLog entry.
+        # Lock events are noise to the control plane's classifier, but the
+        # agent still passes them through unclassified.
         result = parse_caddy_json(_REAL_CERTMAGIC_LOCK)
         assert result is not None
         assert result["logger"] == "tls.obtain"
@@ -595,14 +590,14 @@ class TestParseCaddyJson:
         assert result["logger"] == "tls"
         assert result["msg"] == "stapling OCSP"
         assert result["level"] == "warn"
-        # The error field must survive - Storm uses it for cert_failed
+        # The error field must survive: the control plane uses it for cert_failed
         # detail. Even on non-failure events with error context, we ship
         # it so the downstream classifier has the full picture.
         assert "no OCSP stapling" in result["error"]
 
     def test_cert_shape_without_ts_returns_none(self) -> None:
         # A cert-shape line (tls logger, msg, no request) but missing
-        # ts cannot become a ServerLog row - Storm parses ts on ingest.
+        # ts cannot become a log row: the control plane parses ts on ingest.
         line = json.dumps(
             {
                 "level": "info",
@@ -653,10 +648,8 @@ class TestParseDjango:
         assert result["message"] == "boom"
 
     def test_non_django_line_passes_through(self) -> None:
-        # Traceback bodies and daphne access lines must survive as
-        # unattributed passthrough, never be dropped. Leading indentation
-        # is collapsed by the shared docker-prefix regex, the same
-        # behavior docker_raw has today.
+        # Traceback bodies and access lines pass through, never dropped; the
+        # shared docker-prefix regex collapses indentation, as in docker_raw.
         line = '2026-07-03T19:42:16.000000000Z   File "/app/x.py", line 3'
         result = parse_django(line)
         assert result is not None

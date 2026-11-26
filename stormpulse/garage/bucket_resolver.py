@@ -1,21 +1,10 @@
-"""Resolve a Garage S3 access-log line to its globally-unique bucket id.
+"""Resolve a Garage S3 access-log line's ``(key_id, name)`` to a bucket id.
 
-A Garage S3 access-log line carries only ``(key_id, name)``,
-where ``name`` is the first path segment: the bucket's local alias scoped to
-the requesting key, or its global alias. Neither is globally unique on its own
-(an account's two buckets may share a display name), so the website cannot
-attribute an account-key write to the right bucket from the name alone.
-
-Garage resolves ``(key, name)`` to exactly one bucket id, and the agent already
-holds that mapping in :class:`~stormpulse.garage.state.GarageState`. This turns
-that state into a frozen ``(key_id, name) -> bucket_id`` lookup. It lives in the
-garage layer because it is pure GarageState-derived domain logic; the log-ship
-path (the logging layer) only ever sees the plain ``(key_id, name) -> str``
-callable, and the agent layer composes the two (the four-layer topology forbids
-logging and garage, sibling features, from importing each other directly).
-
-The resolver is immutable once built. The log loop rebuilds one per tick from
-the latest ``GarageState``.
+``name`` is a key-local or global alias, and two buckets of one account may
+share a display name, so it alone cannot attribute a write. This freezes the
+mapping already in GarageState; the log loop rebuilds it per tick. It lives in
+garage because the logging layer may not import garage: the agent layer hands
+logging a plain ``(key_id, name) -> str`` callable.
 """
 
 from __future__ import annotations
@@ -26,15 +15,10 @@ from stormpulse.garage.state import GarageState
 class BucketIdResolver:
     """Frozen ``(key_id, name) -> bucket_id`` lookup built from one GarageState.
 
-    Two maps, checked in order of specificity:
-
-    - ``_key_scoped`` keys on ``(key_id, local_alias)``. A key's local alias is
-      the name namespace private to that key, so this is the exact, unambiguous
-      handle for an S3-created bucket addressed by its owning key.
-    - ``_global_alias`` keys on the bucket's global alias alone. Dashboard-
-      provisioned buckets carry a global alias and their owning key holds no
-      local alias, so a global-alias hit is the fallback for those rows. Global
-      aliases are unique across the cluster, so this never misfiles.
+    ``_key_scoped`` (``(key_id, local_alias)``) is checked first: a key's local
+    alias is private to it, so it names an S3-created bucket exactly.
+    ``_global_alias`` is the fallback for dashboard-provisioned buckets, whose
+    owning key holds no local alias; global aliases are cluster-unique.
     """
 
     __slots__ = ("_key_scoped", "_global_alias")
@@ -52,8 +36,8 @@ class BucketIdResolver:
         """Build a resolver from a GarageState snapshot (or an empty one).
 
         ``None`` (Garage not live, or no state collected yet) yields an empty
-        resolver: every lookup returns ``''`` and the website falls back to
-        key-anchoring.
+        resolver: every lookup returns ``''`` and the control plane falls back
+        to key-anchoring.
         """
         key_scoped: dict[tuple[str, str], str] = {}
         global_alias: dict[str, str] = {}
@@ -77,7 +61,7 @@ class BucketIdResolver:
         Key-scoped local aliases win over global aliases: they are the exact
         namespace the requesting key addressed. ``''`` means "not in the last
         state snapshot" (a brand-new bucket, or a non-bucket line such as an
-        admin operation) and signals the website to fall back to key-anchoring.
+        admin operation) and signals the control plane to fall back to key-anchoring.
         """
         if not name:
             return ""

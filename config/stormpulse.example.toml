@@ -9,7 +9,7 @@ pulse_token = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"  # from Server.pulse_token 
 # disabled_commands = ["docker_logs"]  # optional, removes commands from the registry
 
 [dashboard]
-url = "wss://pulse.stormdevelopments.ca/ws/pulse/"
+url = "wss://pulse.example.com/ws/pulse/"
 reconnect_min_seconds = 3
 reconnect_max_seconds = 60
 heartbeat_interval_seconds = 30
@@ -28,10 +28,10 @@ push_interval_seconds = 15
 collect_containers = true
 
 [project]
-project_dir = "/home/deploy/stormdevelopments"
-compose_file = "/home/deploy/stormdevelopments/docker-compose.yml"
+project_dir = "/home/deploy/app"
+compose_file = "/home/deploy/app/docker-compose.yml"
 docker_service_name = "web"
-# env_file = "/home/deploy/stormdevelopments/.env"  # optional, passed as --env-file to docker compose
+# env_file = "/home/deploy/app/.env"  # optional, passed as --env-file to docker compose
 
 [storage]
 db_path = "/home/deploy/.local/share/stormpulse/stormpulse.db"
@@ -108,7 +108,7 @@ db_path = "/home/deploy/.local/share/stormpulse/stormpulse.db"
 # description = "Number of log lines to show"
 
 # ---------------------------------------------------------------------------
-# Caddy (optional) - present on regional VPS agents that serve customer
+# Caddy (optional) - present on regional VPS agents that serve tenant
 # custom-domain HTTPS via Caddy. Enables the
 # buckets_custom_domain_caddy_sync command. If main_caddyfile does not have
 # an `import` directive resolving to drop_in_path (exact path or glob both

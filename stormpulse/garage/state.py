@@ -77,12 +77,9 @@ class GarageBucket:
     website_error_document: str | None
     quota_max_size_bytes: int | None
     quota_max_objects: int | None
-    # Bytes held by multipart uploads that were started and never completed.
-    # Reported SEPARATELY from size_bytes, never folded into it: Garage does
-    # not count these against the bucket's quota (an ordinary PUT past the cap
-    # is refused, an MPU part past the same cap is accepted), so folding them
-    # in would silently redefine what "usage" means to the capacity model.
-    # Surfaced so the control plane can see storage the cap does not govern.
+    # Incomplete multipart bytes, kept SEPARATE from size_bytes: Garage does
+    # not count them against quota, so folding them in would redefine "usage".
+    # Surfaced so the control plane sees storage the cap does not govern.
     unfinished_upload_bytes: int = 0
     unfinished_uploads: int = 0
     # When this bucket's ``GetBucketInfo`` returned (CORE-011 d5); a bucket carried
@@ -280,20 +277,15 @@ def read_buckets_by_id(
     return buckets
 
 
-# Param names a garage command uses to name the resource it touched. Explicit
-# allowlists, not substring magic, and co-located with the command param source
-# (``commands.py``, this package): a param renamed there silently misses here and
-# its change rides the periodic walk instead, never a wrong re-read.
+# Params naming the touched resource. Explicit allowlists beside the command
+# params (``commands.py``): a renamed param misses here and rides the walk.
 _BUCKET_ID_PARAMS = ("bucket_id",)
 # A bucket named only by alias (global or key-local) is not cheaply resolvable to
 # an id, so it defers to the walk - but it still marks the command as bucket-scoped,
 # suppressing the key path below (the key is just the grantee, not the target).
 _BUCKET_ALIAS_PARAMS = ("bucket_name", "alias_name", "local_alias")
-# NOTE: ``new_key_id`` is intentionally absent. The only command that takes it is
-# ``garage_converge_account_key_rotation``, which is ``self_reconciling`` and so
-# never fires the hook (the resolver is never called for it). Safe today, but by
-# coincidence not design: if a HOOKED command ever takes ``new_key_id``, add it
-# here, or its change will only ride the periodic walk (safe, just not instant).
+# ``new_key_id`` is absent on purpose: its only user is self_reconciling and
+# never hooks. If a hooked command takes it, add it here or it rides the walk.
 _KEY_ID_PARAMS = ("key_id", "account_key_id", "access_key_id", "old_key_id")
 
 

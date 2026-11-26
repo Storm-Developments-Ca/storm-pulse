@@ -1,31 +1,11 @@
-"""Garage-specific whitelisted commands, as single-source CommandSpecs.
+"""Garage whitelisted commands, split by trust surface.
 
-The whitelist is split by trust surface, one module per kind:
-
-- ``readonly.py``: read-only CLI diagnostics that mutate nothing.
-- ``raw.py``: state-changing single CLI commands, no orchestration.
-- ``jobs.py``: orchestrated admin-API / S3 jobs (``mode="job"``), each
-  carrying its own lazy handler thunk so there is no separate
-  name->factory map to drift against.
-
-Most subprocess specs resolve to ``docker exec <container> /garage
-<subcommand>``, shell=False (``mode="subprocess"``).
-
-There is no ``garage_refresh`` here anymore: "refresh my state now" is a
-generic, agent-owned capability synthesized for any Integration that declares
-``collect_state`` (see ``stormpulse.agent.refresh``), so garage gets it for
-free the same way a third-party integration would.
-
-Two pieces of plumbing keep the whitelist scannable instead of a wall of
-copy-paste: ``garage_cli(...)`` below writes the ``docker exec <container>
-/garage`` prefix once, and ``params.py`` declares the four high-frequency
-params once. Declaring a validated param in one place is also the security
-win: a wrong-pattern bucket name is unconstructable rather than a copy that
-drifted.
-
-The complete command inventory is pinned in one place by
-``tests/garage/test_commands.py::test_all_commands_present``: any change to
-what the agent is allowed to do shows up as an explicit diff to that list.
+``readonly.py`` (diagnostics), ``raw.py`` (single state-changing CLI calls),
+``jobs.py`` (orchestrated admin-API / S3 jobs with lazy handler thunks).
+``garage_refresh`` is gone: the agent synthesizes refresh for any Integration
+with ``collect_state``. ``garage_cli`` and ``params.py`` declare the CLI
+prefix and shared validated params once, so a pattern cannot drift.
+``test_commands.py::test_all_commands_present`` pins the full inventory.
 """
 
 from __future__ import annotations

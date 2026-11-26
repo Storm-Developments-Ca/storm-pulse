@@ -1,21 +1,9 @@
 """Sealed execution grants and their store (CORE-007 D3).
 
-A grant is the operator's per-agent authority to RUN an installed package's code
-in-process. It is a separate act from install (which only attests bytes +
-signer): the loader reads grants, never receipts. Sealing binds every digest, so
-any change invalidates the grant - authority never carries across versions.
-
-Layout under ``grants/<integration_id>/``:
-- ``<package-hex>.json`` - one immutable `SealedGrantV1` per sealed digest (the
-  history rollback draws from), carrying the capability-specific revocation
-  overlay.
-- ``active`` - a pointer to the digest currently loaded for this integration id.
-  The loader loads exactly one grant per id (the active one), so two sealed
-  versions never collide.
-
-No package code is imported or executed here (Fn7): this module reads receipts,
-re-hashes an already-installed immutable tree, checks trust, and writes grant
-records. The one module that executes sealed code is the loader.
+A grant is per-agent authority to RUN installed code; install only attests
+bytes and signer. It binds every digest, so authority never crosses versions.
+``grants/<id>/<package-hex>.json`` holds one immutable grant per digest; the
+``active`` pointer names the one the loader loads. No code runs here (Fn7).
 """
 
 from __future__ import annotations
@@ -266,10 +254,7 @@ def rollback(
         return grant
 
 
-# ---------------------------------------------------------------------------
-# Internals (lock-free; only called with the state lock already held, or from a
-# read that took it)
-# ---------------------------------------------------------------------------
+# --- Internals: lock-free, called only with the state lock already held.
 
 
 def _write_grant(state_dir: Path, grant: SealedGrantV1) -> None:

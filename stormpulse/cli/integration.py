@@ -1,4 +1,4 @@
-"""CLI for the P1 external integration loader.
+"""CLI for the external integration loader (CORE-007).
 
 Local operator surface: inspect, install, list, doctor, and publisher
 management. Never runs package code. Structural/trust failures map to the exit
@@ -110,10 +110,9 @@ def add_integration_subparser(subparsers: Any) -> None:
     init_parser.add_argument("integration_id")
     _add_common(init_parser)
 
-    # `doctor` diagnoses installed P1 package integrity AND reports the P2 readiness
-    # graph (available/configured/enabled/ready + live capabilities; host probes run
-    # here, never under `config check`), plus any interrupted wizard apply. --recover
-    # restores the pre-apply state of an interrupted apply from its durable journal.
+    # `doctor`: installed package integrity, the readiness graph (host probes run
+    # here, never under `config check`) and any interrupted wizard apply, which
+    # --recover rolls back from its durable journal.
     doctor_parser = sub.add_parser(
         "doctor", help="diagnose installed and readiness state"
     )
@@ -309,9 +308,9 @@ def _doctor(
     state_dir: Path,
     integrations_config: dict[str, dict[str, object]],
 ) -> int:
-    """Diagnose installed P1 package integrity AND report the P2 readiness graph,
+    """Diagnose installed package integrity AND report the readiness graph,
     plus any interrupted wizard apply. With --recover, restore the pre-apply state
-    from the durable journal. Exit is the most severe of the two: 5 for a P1 package
+    from the durable journal. Exit is the most severe of the two: 5 for a package
     error, 4 for an enabled integration that is not ready or reports a capability
     that is not live, else 0. Sealed external adapters load exactly as boot loads them."""
     import stormpulse.agent.integrations_manifest  # noqa: F401  (registers Integrations)

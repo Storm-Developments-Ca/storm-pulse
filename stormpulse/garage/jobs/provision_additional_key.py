@@ -1,13 +1,8 @@
-"""Handler for ``garage_provision_additional_key``.
+"""Handler for ``garage_provision_additional_key``: add an rw/ro key to a bucket.
 
-Adds a new tiered (rw or ro) key to an existing bucket: create key, allow
-permissions, attach local alias. Atomic rollback runs in reverse order; the
-bucket is never touched by rollback (this handler owns the new key only).
-
-All Garage interaction is the admin HTTP API, never the CLI.
-The bucket reference is the 16-char UUID prefix stored in
-``CustomerBucket.garage_bucket_id``; the admin client resolves it to Garage's
-full 64-char id before each bucket-scoped call.
+Create key, allow permissions, attach local alias, via the admin HTTP API.
+Rollback runs in reverse and never touches the bucket. The bucket ref is the
+16-char ``garage_bucket_id`` prefix; the admin client resolves the full id.
 """
 
 from __future__ import annotations
@@ -274,16 +269,10 @@ async def _rollback(
     garage_config: GarageConfig,
     state: _AdditionalKeyState,
 ) -> _RollbackResult:
-    """Reverse-order cleanup. Halt on first failure.
+    """Reverse-order cleanup, halting on first failure: revoke, then delete key.
 
-    Order:
-      1. Revoke permissions if granted.
-      2. Delete the new key if created.
-
-    The bucket is never touched - this orchestrator does not own it.
-    There is no alias-detach phase because step 3 (alias attach) is
-    the final forward step; if it fails the alias was never attached,
-    and if it succeeds there's nothing to roll back from.
+    The bucket is never touched. No alias-detach phase: alias attach is the
+    last forward step, so it either never happened or needs no rollback.
     """
     manual: list[dict[str, Any]] = []
     admin_url, admin_token = garage_config.admin_url, garage_config.admin_token

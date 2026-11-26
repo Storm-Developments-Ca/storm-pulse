@@ -5,7 +5,7 @@ adr:
   status: "Accepted"
   date: "2026-11-17"
   authors:
-    - "Mathew Storm (maintainer, decisions)"
+    - "Maintainer (decisions)"
     - "Claude (draft)"
   tags: ["integrations", "zfs", "events", "monitoring"]
 ---

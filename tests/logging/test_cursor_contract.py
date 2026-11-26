@@ -1,4 +1,4 @@
-"""The cursor contract every tailer owes the log loop (STAB-01, STAB-02).
+"""The cursor contract every tailer owes the log loop.
 
 One suite over the four tailers: real files, real SQLite, and real stand-in
 ``docker`` and ``journalctl`` executables, never a faked host. Each case states
@@ -308,7 +308,7 @@ def _cases(**xfail: str) -> list[Any]:
     ]
 
 
-# STAB-01: intentional exclusions consume their range.
+# Intentional exclusions consume their range.
 
 
 @pytest.mark.parametrize("tailer_cls", _cases())
@@ -357,7 +357,7 @@ def test_an_unacked_match_is_never_checkpointed_past(
     assert "needle" in _messages(restarted.collect_batch())
 
 
-# STAB-02: a confirmation applies only to the generation and range it covers.
+# A confirmation applies only to the generation and range it covers.
 
 
 @pytest.mark.parametrize(

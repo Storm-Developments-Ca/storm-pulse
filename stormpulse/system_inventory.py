@@ -23,7 +23,7 @@ from stormpulse.protocol import InventoryPackagesPayload, SourcePackage
 logger = logging.getLogger(__name__)
 
 
-# Services Storm cares about. Each entry is the binary name and the
+# Services worth inventorying. Each entry is the binary name and the
 # command-line flag that prints something containing the version.
 _SERVICE_PROBES: list[tuple[str, list[str]]] = [
     ('docker', ['docker', '--version']),
@@ -32,11 +32,8 @@ _SERVICE_PROBES: list[tuple[str, list[str]]] = [
     ('fail2ban', ['fail2ban-server', '--version']),
 ]
 
-# Match the first version-shaped token in a probe's output:
-#   docker version 24.0.2, build ...        -> 24.0.2
-#   v2.7.6 h1:...                           -> 2.7.6
-#   garage 1.0.1 [features: ...]            -> 1.0.1
-#   Fail2Ban v1.0.2                         -> 1.0.2
+# First version-shaped token in a probe's output:
+#   "docker version 24.0.2, build ..." -> 24.0.2;  "v2.7.6 h1:..." -> 2.7.6
 _VERSION_RE = re.compile(r'(\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?)')
 
 

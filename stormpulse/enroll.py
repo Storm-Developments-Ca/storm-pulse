@@ -182,16 +182,10 @@ def request_certificate(
 def preflight_creds_dir(creds_dir: Path) -> None:
     """Verify ``creds_dir`` is writable before any network calls.
 
-    The enrollment endpoint marks the token used the moment it signs
-    the CSR. If the subsequent local write fails (wrong default path,
-    permissions), the token is burned and the operator has to issue
-    a new one. Catching the local failure here -- before the POST --
-    keeps the token reusable on retry.
-
-    Creates the directory at mode 0o700 if missing. If it already
-    exists, leaves its permissions alone. Writes and deletes a marker
-    file to confirm the dir is actually writable (mkdir alone doesn't
-    catch a read-only fs).
+    The token is burned once the CSR is signed, so a failed local write
+    after the POST costs a new token. Creates the dir at 0o700 if missing
+    (existing perms untouched) and round-trips a marker file, since mkdir
+    alone misses a read-only fs.
     """
     try:
         existed = creds_dir.is_dir()

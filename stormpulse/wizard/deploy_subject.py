@@ -1,23 +1,9 @@
 """Deriving a deploy subject from a unit file (CORE-009 decision 11).
 
-Framework layer (CORE-000): imports Foundation (``sdk``) only. Lives here and
-not beside the investigation because authoring config is the wizard's job and
-running the probe is the CLI's, and Framework may not import a Feature or the
-CLI above it.
-
-**Why the unit file is the right source and not merely the convenient one.** A
-systemd unit *is* the declaration of where its thing lives: ``WorkingDirectory``
-and ``ExecStart`` name the install root in the operator's own words, already
-reviewed, already deployed. Deriving ``expected_root`` from it is what makes
-CORE-009 decision 5's finding possible, because anything found outside it is
-then outside by the node's own account rather than by a path someone typed from
-memory. On 2026-09-07 three separate hand measurements of one box disagreed
-about that path; none of them asked the unit.
-
-Pure by construction: every function here takes ``systemctl show`` text and
-returns data. The host read belongs to the caller, so the derivation is
-mutation-testable with string fixtures and no box, the same seam the
-investigation's judges use.
+Framework, imports ``sdk`` only: authoring config is the wizard's job. The unit
+file declares where its thing lives, so "found outside the root" is by the
+node's own account (decision 5), not a typed guess. Pure: takes ``systemctl
+show`` text, returns data.
 """
 
 from __future__ import annotations
@@ -82,14 +68,9 @@ def derive_subject(
 ) -> SdkDeploySubject | None:
     """Propose a subject for ``unit``, or None when the unit does not say.
 
-    ``expected_root`` prefers ``WorkingDirectory`` and falls back to the
-    directory holding ``ExecStart``'s binary. Returning None on silence is
-    deliberate: an invented root produces a probe that reports cleanly about a
-    place nothing was ever installed, which is indistinguishable from working
-    and is the exact failure this whole investigation exists to end.
-
-    ``search_roots`` stays the caller's, never derived. Widening what a node may
-    look at is an operator decision, and a unit file has no opinion about it.
+    ``expected_root`` is ``WorkingDirectory``, else ``ExecStart``'s directory.
+    None on silence: an invented root probes cleanly where nothing was
+    installed, which looks like working. ``search_roots`` is the operator's.
     """
     subject = unit.rsplit(".", 1)[0] if "." in unit else unit
     if not subject:
@@ -104,19 +85,13 @@ def derive_subject(
         if binary is not None:
             root = binary.parent
 
-    # `/` is never an expected_root, whichever property produced it. A unit that
-    # merely lives at the filesystem root would otherwise point the bounded walk
-    # at everything, turning a scoped probe into the home-wide search decision 4
-    # exists to refuse. One rule for both branches: the ExecStart path carried
-    # this guard alone until an isolated test showed WorkingDirectory bypassed
-    # it (2026-09-07).
+    # `/` is never an expected_root from either property: it would aim the
+    # bounded walk at everything, the search decision 4 refuses.
     if root is None or root == Path("/"):
         return None
 
-    # A proposal the probe would refuse at load is not a proposal. expected_root
-    # must sit inside a search root (config.py enforces it), so a derived root
-    # outside every one of them is dropped here rather than written into a file
-    # that fails to parse on the next run.
+    # config.py requires expected_root inside a search root, so a root outside
+    # all of them is dropped rather than written into a file that will not parse.
     if not any(root == Path(r) or Path(r) in root.parents for r in search_roots):
         return None
 

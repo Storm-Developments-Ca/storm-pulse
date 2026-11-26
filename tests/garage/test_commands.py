@@ -70,10 +70,8 @@ class TestBuildGarageCommands:
         assert set(cmds.keys()) == expected
 
     def test_subprocess_specs_have_absolute_binary_paths(self) -> None:
-        # Structural now, not a hand-maintained name skip-list: a subprocess spec
-        # with a relative command[0] cannot be constructed (CommandSpec.__post_init__
-        # rejects it), so every subprocess spec the builder returns is absolute by
-        # guarantee. Job specs carry a sentinel command and are exempt by mode.
+        # CommandSpec.__post_init__ rejects a relative subprocess command[0], so
+        # this is structural. Job specs carry a sentinel command, exempt by mode.
         cmds = build_garage_specs(_make_config())
         for name, spec in cmds.items():
             if spec.mode == "subprocess":
@@ -121,7 +119,7 @@ class TestBuildGarageCommands:
         assert cmds["garage_key_create"].sensitive_output is True
 
     def test_bucket_clear_is_sensitive(self) -> None:
-        # Carries the customer's S3 secret in params; result must be filtered too.
+        # Carries the bucket owner's S3 secret in params; result must be filtered too.
         cmds = build_garage_specs(_make_config())
         assert cmds["garage_bucket_clear"].sensitive_output is True
 
@@ -247,16 +245,11 @@ class TestBuildGarageCommands:
         assert param.default is None
 
     def test_bucket_name_pattern_is_s3_strict(self) -> None:
-        """The pattern enforces S3-strict bucket naming: 3-63 chars,
-        lowercase alphanumeric + hyphens, must start/end alphanumeric.
-        Garage's bucket-create validator enforces the same; we close
-        a defense-in-depth gap so dashboard-supplied names that Garage
-        will reject get caught before dispatch instead of crashing
-        mid-orchestration.
+        """S3-strict: 3-63 chars, lowercase alphanumeric + hyphens, alphanumeric ends.
 
-        Also forbids leading hyphens (CLI-flag smuggling) and
-        underscores/uppercase (S3 rejects), which the previous
-        permissive pattern allowed.
+        Matches Garage's validator so bad dashboard names fail before dispatch,
+        not mid-orchestration. Also forbids leading hyphens (CLI-flag smuggling)
+        and underscores/uppercase.
         """
         import re
 
@@ -293,12 +286,10 @@ class TestBuildGarageCommands:
             )
 
     def test_bucket_id_pattern_accepts_full_and_truncated_garage_uuids(self) -> None:
-        """``bucket_id`` is a Garage internal UUID, distinct from a
-        display-name alias. The full form is 64 lowercase hex chars; the
-        CLI displays a 16-char unique prefix and accepts either as a
-        reference. The ``garage_state`` snapshot pushed to Storm carries
-        the full form, so anywhere bucket_id rides as a parameter from
-        the dashboard, it arrives at full length. Match both.
+        """``bucket_id`` is a Garage UUID: 64 hex chars, or the CLI's 16-char prefix.
+
+        The ``garage_state`` snapshot carries the full form, so a bucket_id from
+        the control plane arrives at full length. Match both.
         """
         import re
 

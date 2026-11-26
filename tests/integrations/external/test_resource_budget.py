@@ -1,20 +1,10 @@
 """Bounded resource use over the package tree (T34) and the literal file-count
 boundary (T07's count limit at its real value).
 
-Two independent properties are proven here:
-
-* No operation buffers a whole package or a whole file in memory: every read is
-  chunked, so the peak single read never exceeds one chunk regardless of file
-  size. A 2.5 MiB file therefore takes several reads, not one.
-* The read amplification is bounded: inspect and doctor read each included byte
-  at most once (a single hash pass); install reads it at most twice (copy, then
-  a re-hash of the destination, which is the sole install authority). A fixed,
-  small allowance covers the digest-excluded signature file.
-
-Instrumentation note: only ``os.read`` is intercepted. The package hash/copy
-paths call it directly, while receipt reads go through ``Path.read_bytes`` (a
-C-level read that never enters this wrapper), so the counts reflect package
-bytes only.
+Every read is chunked, so no file is buffered whole. Inspect and doctor read
+each byte once, install at most twice (copy, then destination re-hash), plus a
+small allowance for the signature. Only ``os.read`` is counted; receipt reads
+bypass it, so counts are package bytes only.
 """
 
 from __future__ import annotations
@@ -29,8 +19,14 @@ from stormpulse.integrations.external import doctor, inspection, install
 from stormpulse.integrations.external.model import FailureCode, PackageError
 from tests.integrations.external._helpers import (
     approve as _approve,
+)
+from tests.integrations.external._helpers import (
     keypair as _keypair,
+)
+from tests.integrations.external._helpers import (
     make_package as _make_package,
+)
+from tests.integrations.external._helpers import (
     state_dir as _state,
 )
 
@@ -48,7 +44,7 @@ class _ReadSpy:
         self.max_chunk = 0
         self.calls = 0
 
-    def __enter__(self) -> "_ReadSpy":
+    def __enter__(self) -> _ReadSpy:
         def spy(fd: int, length: int) -> bytes:
             data = self._real(fd, length)
             self.calls += 1
@@ -98,13 +94,17 @@ def test_t34_reads_are_chunked_and_bounded(tmp_path: Path) -> None:
 
     assert inspect_spy.total_bytes <= included + _SIG_ALLOWANCE  # <= 1x
     assert doctor_spy.total_bytes <= included + _SIG_ALLOWANCE  # <= 1x
-    assert install_spy.total_bytes <= 2 * included + 2 * _SIG_ALLOWANCE  # <= 2x (copy + verify)
+    assert (
+        install_spy.total_bytes <= 2 * included + 2 * _SIG_ALLOWANCE
+    )  # <= 2x (copy + verify)
 
 
 def _count_tree(root: Path, included_files: int) -> Path:
     """A tree with ``included_files`` digest-counted files (manifest is one of them)."""
     root.mkdir(parents=True)
-    (root / d.MANIFEST_NAME).write_bytes(b'schema_version = 1\n[integration]\nid = "x"\n')
+    (root / d.MANIFEST_NAME).write_bytes(
+        b'schema_version = 1\n[integration]\nid = "x"\n'
+    )
     for i in range(included_files - 1):  # -1: the manifest already counts
         (root / f"f{i}.py").write_bytes(b"x")
     return root

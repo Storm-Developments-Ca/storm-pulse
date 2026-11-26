@@ -1,19 +1,10 @@
-"""Handler for ``garage_converge_account_key_rotation``.
+"""Handler for ``garage_converge_account_key_rotation``: one idempotent pass.
 
-One idempotent convergence pass of an account-key rotation:
-grant the NEW account key owner + local alias on every bucket the OLD key
-still owns that the new key does not yet own. Run via the admin token, so the
-old key's (possibly lost) secret is never needed.
-
-The pass is the unit of self-heal: Storm re-dispatches it each tick until it
-reports ``converged`` (a pass that finds nothing left to transfer). Granting an
-owner the key already holds is a no-op, so repeated passes are safe. This is
-4a, purely additive: the new key co-owns everything; removing the old key's
-access and reaping it is 4b.
-
-If the old key is already gone (404), there is nothing to transfer and the
-rotation is converged. The new key must exist; an unreadable new key is a
-transient failure, retried next tick.
+Grants the NEW account key owner + local alias on every bucket the OLD key
+still owns, via the admin token (the old secret may be lost). The control
+plane re-dispatches until ``converged``. Purely additive: revoking and reaping the
+old key is ``snapshot_and_reap_account_key``. Old key gone (404) means
+converged; an unreadable new key is transient, retried next tick.
 """
 
 from __future__ import annotations

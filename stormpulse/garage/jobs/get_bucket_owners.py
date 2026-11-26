@@ -1,8 +1,8 @@
 """Handler for ``garage_get_bucket_owners``.
 
 Read-only: return the access keys that own a bucket (via ``GetBucketInfo``), so
-Storm can tell which account key is linked to a dashboard bucket.
-The inverse of ``garage_get_key_buckets``: Storm matches the returned key ids
+the control plane can tell which account key is linked to a dashboard bucket.
+The inverse of ``garage_get_key_buckets``: the control plane matches the key ids
 against ``AccountKey`` rows for the bucket-detail provenance line ("created with
 account key X"). No mutation; a missing bucket (404) returns an empty list.
 """

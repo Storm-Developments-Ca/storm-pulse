@@ -1,4 +1,4 @@
-"""P2-signer: the release-side signer produces packages the P1 loader accepts,
+"""The release-side signer produces packages the external loader accepts,
 stays pinned to the frozen golden format, and keeps all private-key handling out
 of the agent."""
 

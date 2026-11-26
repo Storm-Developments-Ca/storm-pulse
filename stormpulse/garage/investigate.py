@@ -1,14 +1,9 @@
 """The garage ``health`` Investigation (``stormpulse garage investigate health``).
 
-The first Integration-declared investigation (CORE-005 investigations
-surface). Read-only: it samples the container's own log and reports; it
-never mutates. Checks are fetch/judge split - judges are pure over the
-fetched text.
-
-Receipt lives in the CaseFile it builds: earned 2026-07-19, when two
-waves of "Worker ... exited" lines were the only in-guest witness that
-garage had been shut down twice, and the absent scrub/resync lines
-acquitted Garage's own maintenance for the morning's freezes.
+Integration-declared investigation (CORE-005). Read-only: samples the
+container's own log. Checks split fetch from judge; judges are pure over the
+fetched text. "Worker ... exited" lines can be the only in-guest witness of a
+Garage shutdown, and absent scrub/resync lines acquit its own maintenance.
 """
 
 from __future__ import annotations
@@ -81,73 +76,91 @@ def run_health(config: GarageConfig, window: Window) -> CaseFile:
 
     log_lines = _fetch_container_log(config, window)
     if log_lines is None:
-        reports.append(SuspectReport(
-            suspect="container log",
-            verdict=Verdict.INCONCLUSIVE,
-            evidence=f"docker logs failed for {config.container_name!r}.",
-            remedy=f"docker logs --timestamps --tail 20 {config.container_name}",
-        ))
+        reports.append(
+            SuspectReport(
+                suspect="container log",
+                verdict=Verdict.INCONCLUSIVE,
+                evidence=f"docker logs failed for {config.container_name!r}.",
+                remedy=f"docker logs --timestamps --tail 20 {config.container_name}",
+            )
+        )
         return _case(window, reports, open_questions)
 
     waves = judge_shutdown_waves(log_lines)
     if waves:
         stamps = ", ".join(w.strftime("%m-%d %H:%M:%S") for w in waves)
-        reports.append(SuspectReport(
-            suspect="garage restarts",
-            verdict=Verdict.IMPLICATED,
-            evidence=f"daemon shutdown wave(s) at {stamps} (UTC).",
-            detail="A wave of Worker-exited lines is Garage going down "
-                   "gracefully - someone or something sent SIGTERM.",
-        ))
+        reports.append(
+            SuspectReport(
+                suspect="garage restarts",
+                verdict=Verdict.IMPLICATED,
+                evidence=f"daemon shutdown wave(s) at {stamps} (UTC).",
+                detail="A wave of Worker-exited lines is Garage going down "
+                "gracefully - someone or something sent SIGTERM.",
+            )
+        )
         open_questions.append(
             f"Were the shutdown(s) at {stamps} operator-initiated? If not, "
             "check what restarts containers on this host."
         )
     else:
-        reports.append(SuspectReport(
-            suspect="garage restarts",
-            verdict=Verdict.CLEARED,
-            evidence="No daemon shutdown waves in window.",
-        ))
+        reports.append(
+            SuspectReport(
+                suspect="garage restarts",
+                verdict=Verdict.CLEARED,
+                evidence="No daemon shutdown waves in window.",
+            )
+        )
 
     maintenance = judge_maintenance(log_lines)
     if maintenance:
-        reports.append(SuspectReport(
-            suspect="maintenance load (scrub/resync/snapshot)",
-            verdict=Verdict.IMPLICATED,
-            evidence=f"{len(maintenance)} maintenance line(s); first: "
-                     f"{maintenance[0][:100]}",
-            detail="Scrub and resync are periodic IO storms; correlate "
-                   "their span with any freeze/flap timestamps.",
-        ))
+        reports.append(
+            SuspectReport(
+                suspect="maintenance load (scrub/resync/snapshot)",
+                verdict=Verdict.IMPLICATED,
+                evidence=f"{len(maintenance)} maintenance line(s); first: "
+                f"{maintenance[0][:100]}",
+                detail="Scrub and resync are periodic IO storms; correlate "
+                "their span with any freeze/flap timestamps.",
+            )
+        )
     else:
-        reports.append(SuspectReport(
-            suspect="maintenance load (scrub/resync/snapshot)",
-            verdict=Verdict.CLEARED,
-            evidence="No scrub/resync/snapshot/compact activity in window.",
-        ))
+        reports.append(
+            SuspectReport(
+                suspect="maintenance load (scrub/resync/snapshot)",
+                verdict=Verdict.CLEARED,
+                evidence="No scrub/resync/snapshot/compact activity in window.",
+            )
+        )
     return _case(window, reports, open_questions)
 
 
 def _fetch_container_log(
-    config: GarageConfig, window: Window,
+    config: GarageConfig,
+    window: Window,
 ) -> list[str] | None:
     """The container's log lines for the window; None on any failure.
 
     ``docker logs --since`` wants RFC3339; the Window carries naive local
-    datetimes, which match a UTC host (the Storm baseline). Timestamps
+    datetimes, which match a UTC host (the expected baseline). Timestamps
     are requested so the judges can anchor events.
     """
     argv = [
-        "docker", "logs", "--timestamps",
-        "--since", window.since.strftime("%Y-%m-%dT%H:%M:%S"),
+        "docker",
+        "logs",
+        "--timestamps",
+        "--since",
+        window.since.strftime("%Y-%m-%dT%H:%M:%S"),
     ]
     if window.until is not None:
         argv += ["--until", window.until.strftime("%Y-%m-%dT%H:%M:%S")]
     argv.append(config.container_name)
     try:
         result = subprocess.run(
-            argv, capture_output=True, text=True, timeout=30.0, check=False,
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=30.0,
+            check=False,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired):
         return None

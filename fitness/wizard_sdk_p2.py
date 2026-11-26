@@ -1,19 +1,9 @@
-"""SDK-purity and wizard-topology fences (P2, CORE-007 / CORE-000).
+"""SDK-purity and wizard-topology fences (CORE-007 / CORE-000), by AST.
 
-Two things import-linter cannot see on its own are checked here by AST:
-
-1. ``stormpulse/sdk/`` is pure Foundation: it imports **no** other ``stormpulse``
-   module (only sibling ``stormpulse.sdk`` submodules) and carries no host-mutation
-   primitive (``subprocess`` / ``importlib`` / ``runpy`` / ``eval`` / ``exec`` /
-   ``os.system``). This is the fence that lets external plugin code and the future
-   dynamic loader trust the layer.
-
-2. ``stormpulse/wizard/`` imports only Foundation and its own package: never a
-   Feature (the Caddy drop-in is dispatched through the provider registry, not a
-   ``from stormpulse.caddy`` import).
-
-An AST check, not a substring grep, so it does not fire on strings/comments and
-does catch ``from x import y`` forms.
+``stormpulse/sdk/`` imports no other ``stormpulse`` module and no host-mutation
+primitive (``subprocess``, ``importlib``, ``runpy``, ``eval``, ``exec``,
+``os.system``), so external plugin code can trust it. ``stormpulse/wizard/``
+imports only Foundation and itself; Features are reached via the provider registry.
 """
 
 from __future__ import annotations
@@ -58,7 +48,11 @@ def _forbidden_calls(source: str) -> list[tuple[int, str]]:
         return []
     out: list[tuple[int, str]] = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _SDK_FORBIDDEN_CALLS:
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in _SDK_FORBIDDEN_CALLS
+        ):
             out.append((node.lineno, f"{node.func.id}()"))
         elif (
             isinstance(node, ast.Call)
@@ -91,9 +85,15 @@ def check_wizard_sdk() -> list[str]:
             source = path.read_text(encoding="utf-8")
             for lineno, module in _imported_modules(source):
                 if module.split(".")[0] in _SDK_FORBIDDEN_IMPORT_ROOTS:
-                    violations.append(f"{rel}:{lineno} sdk imports host primitive {module!r}")
-                if _under_stormpulse(module) and not module.startswith("stormpulse.sdk"):
-                    violations.append(f"{rel}:{lineno} sdk imports non-SDK module {module!r} (must stay pure Foundation)")
+                    violations.append(
+                        f"{rel}:{lineno} sdk imports host primitive {module!r}"
+                    )
+                if _under_stormpulse(module) and not module.startswith(
+                    "stormpulse.sdk"
+                ):
+                    violations.append(
+                        f"{rel}:{lineno} sdk imports non-SDK module {module!r} (must stay pure Foundation)"
+                    )
             for lineno, call in _forbidden_calls(source):
                 violations.append(f"{rel}:{lineno} sdk calls {call}")
 
@@ -103,7 +103,10 @@ def check_wizard_sdk() -> list[str]:
             rel = str(path.relative_to(_ROOT.parent))
             source = path.read_text(encoding="utf-8")
             for lineno, module in _imported_modules(source):
-                if _under_stormpulse(module) and _top_two(module) not in _WIZARD_ALLOWED:
+                if (
+                    _under_stormpulse(module)
+                    and _top_two(module) not in _WIZARD_ALLOWED
+                ):
                     violations.append(
                         f"{rel}:{lineno} wizard imports {module!r}; the engine may import "
                         "only Foundation + its own package (dispatch via the provider registry)"

@@ -120,10 +120,8 @@ def test_t22_corrupt_target_is_f10(tmp_path: Path) -> None:
 def test_t21_raced_source_yields_no_committed_receipt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The destination re-hash is the sole install authority, so a source that
-    # "wins a race" and lands different bytes than were signed cannot be blessed.
-    # Simulate the race by having the copy deposit an extra, unsigned file: the
-    # destination then hashes to something the signature does not cover.
+    # The destination re-hash is the sole install authority, so raced bytes are
+    # never blessed. The copy deposits an extra unsigned file to simulate it.
     private, fingerprint = _keypair()
     state = _state(tmp_path)
     _approve(state, tmp_path, private)

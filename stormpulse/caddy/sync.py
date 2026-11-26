@@ -164,7 +164,7 @@ def _plan_reconcile(
 ) -> ReconcilePlan:
     """Plan writes and guarded deletes from the manifest and disk; no I/O.
 
-    Use the agent's on-disk set as an independent check on Storm's manifest.
+    Use the agent's on-disk set as an independent check on the control plane's manifest.
     Always plan writes; delete obsolete managed files and the legacy drop-in.
     If deletes exceed cadence without authorize_bulk, skip all deletes and mark
     the guard tripped so existing sites keep serving."""
@@ -482,7 +482,7 @@ def _terminal_outcome(region: str, plan: ReconcilePlan) -> JobOutcome:
                 f"{_INLINE_DELETE_CADENCE}. Writes were applied and those "
                 "files keep serving; no delete was performed. If this is a "
                 "deliberate bulk op (e.g. region decommission), re-dispatch "
-                "with authorize_bulk set. Otherwise Storm's manifest is "
+                "with authorize_bulk set. Otherwise the control plane's manifest is "
                 "under-returning and should be investigated before the "
                 "files are removed."
             ),

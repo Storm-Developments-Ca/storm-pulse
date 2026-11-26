@@ -279,7 +279,7 @@ class TestPrintStatus:
             version="0.1.0",
             agent_id="vps-toronto-01",
             config_path=Path("/home/storm/.config/stormpulse/stormpulse.toml"),
-            dashboard_url="wss://stormdevelopments.ca/ws/pulse/",
+            dashboard_url="wss://pulse.example.com/ws/pulse/",
             cert_expiry=datetime(2026, 5, 22, tzinfo=UTC),
             cert_days_remaining=90,
             db_path=Path("/home/storm/.local/share/stormpulse/stormpulse.db"),
@@ -290,7 +290,7 @@ class TestPrintStatus:
         out = capsys.readouterr().out
         assert "v0.1.0" in out
         assert "vps-toronto-01" in out
-        assert "wss://stormdevelopments.ca/ws/pulse/" in out
+        assert "wss://pulse.example.com/ws/pulse/" in out
         assert "2026-05-22 (90 days)" in out
         assert "247 entries" in out
         assert "1842 (running)" in out

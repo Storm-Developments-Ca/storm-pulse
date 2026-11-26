@@ -15,10 +15,8 @@ from stormpulse.logging.tailer import JournaldTailer, LogTailer
 
 logger = logging.getLogger(__name__)
 
-# A ``(key_id, bucket-name) -> bucket_id`` lookup. Typed as a bare callable so
-# the logging layer stays free of any garage-layer dependency (the four-layer
-# topology forbids logging from importing garage); the agent layer builds the
-# concrete resolver and passes it in.
+# ``(key_id, bucket-name) -> bucket_id``. A bare callable because logging may
+# not import garage; the agent layer builds and passes the resolver in.
 BucketIdResolver = Callable[[str, str], str]
 
 # Only this parser's lines carry the key_id the resolver needs beside the
@@ -129,7 +127,7 @@ class LogShipper:
     def _skip_filtered(
         self, receipt: Receipt, pending: Collection[Receipt] | None
     ) -> None:
-        """STAB-01: checkpoint a wholly filtered read locally; no wire, no empty batch."""
+        """Checkpoint a wholly filtered read locally; no wire, no empty batch."""
         if self._tailer.skip_filtered(receipt, pending):
             logger.debug(
                 "Filtered range consumed for group %s to %s",

@@ -64,10 +64,8 @@ class LogPositionStore:
         for col, definition in [
             ("source_type", "TEXT NOT NULL DEFAULT 'file'"),
             ("last_ts", "TEXT"),
-            # Journald cursors get their own column rather than sharing
-            # last_ts: a cursor is an opaque token, and the timestamp
-            # normalization below rewrites values that merely LOOK like
-            # timestamps.
+            # Opaque journald cursors get their own column: the normalization
+            # below rewrites anything that merely LOOKS like a timestamp.
             ("cursor", "TEXT"),
             ("head_len", "INTEGER"),
             ("head_digest", "BLOB"),
@@ -78,10 +76,8 @@ class LogPositionStore:
                 )
             except sqlite3.OperationalError:
                 pass
-        # Normalize any nanosecond-precision cursors left by older agent
-        # versions. Docker's --since only accepts microsecond precision;
-        # nanosecond values silently return empty results, stalling the
-        # log loop.
+        # Older agents stored nanosecond cursors; docker --since silently
+        # returns nothing for them, stalling the loop. Truncate to microseconds.
         self._conn.execute("""
             UPDATE log_positions
             SET last_ts = SUBSTR(last_ts, 1, INSTR(last_ts, '.') + 6) || 'Z'

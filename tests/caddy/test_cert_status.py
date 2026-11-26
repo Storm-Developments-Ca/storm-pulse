@@ -48,13 +48,16 @@ async def _run(domain=_DOMAIN):
 
 @pytest.mark.asyncio
 async def test_live_cert_reports_cert_live(monkeypatch):
-    _install_probe(monkeypatch, (
-        {
-            "notAfter": "Sep 17 12:00:00 2026 GMT",
-            "issuer": ((("organizationName", "Let's Encrypt"),),),
-        },
-        "",
-    ))
+    _install_probe(
+        monkeypatch,
+        (
+            {
+                "notAfter": "Sep 17 12:00:00 2026 GMT",
+                "issuer": ((("organizationName", "Let's Encrypt"),),),
+            },
+            "",
+        ),
+    )
     outcome = await _run()
     assert outcome.success is True
     assert outcome.extras["cert_live"] is True
@@ -90,8 +93,8 @@ def test_factory_requires_domain():
 def test_factory_lowercases_domain():
     cfg = _make_config()
     # A handler is built (non-None); the domain is normalized before use so
-    # SNI and the website's lowercased CustomDomain.domain compare cleanly.
-    assert make_caddy_cert_status_handler(cfg, {"domain": "Mathewstorm.CA"}) is not None
+    # SNI and the control plane's lowercased domain compare cleanly.
+    assert make_caddy_cert_status_handler(cfg, {"domain": "Example.COM"}) is not None
 
 
 def test_issuer_name_prefers_org_then_cn():

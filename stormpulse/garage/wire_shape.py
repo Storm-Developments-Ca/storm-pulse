@@ -1,13 +1,9 @@
 """The shape of the state blob garage publishes (CORE-008).
 
-``GarageState`` is serialized by ``asdict`` and pushed as an Integration's
-``state``, so every attribute name in this package's dataclass tree is an
-interface whether or not anyone declared it one. This module declares it.
-
-Derived from the live classes on every call, never from a file: the whole point
-is that the declaration cannot disagree with the process that made it. The
-checked-in artifact is a published copy of what this returns, and the fitness
-suite is what stops the copy drifting.
+``GarageState`` is pushed via ``asdict``, so every attribute name in its
+dataclass tree is an interface; this module declares it. Derived from the
+live classes on every call so it cannot disagree with the process; the
+checked-in artifact is a copy the fitness suite keeps from drifting.
 """
 
 from __future__ import annotations

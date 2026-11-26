@@ -110,7 +110,7 @@ class TestFindComposeFile:
         assert _find_compose_file(tmp_path) == compose
 
     def test_falls_back_to_parent(self, tmp_path: Path) -> None:
-        # Storm layout: garage.toml in <name>/etc/, compose in <name>/.
+        # Rootless layout: garage.toml in <name>/etc/, compose in <name>/.
         etc = tmp_path / "etc"
         etc.mkdir()
         compose = tmp_path / "docker-compose.yml"
@@ -158,7 +158,7 @@ class TestFindGarageConfig:
             assert find_garage_config() == tmp_path / "a.toml"
 
     def test_glob_pattern_finds_rootless_storm_layout(self, tmp_path: Path) -> None:
-        # Storm rootless convention: config under /home/<user>/garage/etc/
+        # Rootless convention: config under /home/<user>/garage/etc/
         # The init wizard must auto-discover that layout without forcing
         # the operator to pass --garage-config.
         home_user = tmp_path / "storm" / "garage" / "etc"
@@ -476,12 +476,16 @@ _BASE_PULSE_TOML = '[agent]\npulse_token = "x"\n'
 
 
 class TestDiscoverAdminApi:
-    def test_resolves_host_token_path_alongside_garage_toml(self, tmp_path: Path) -> None:
+    def test_resolves_host_token_path_alongside_garage_toml(
+        self, tmp_path: Path
+    ) -> None:
         # garage.toml's admin_token_file is the container path (/etc/garage/...),
         # unreadable on the host. Discovery must re-root it to the secrets/ dir
         # beside garage.toml and verify it exists, the fix for the crash loop.
         gt = tmp_path / "garage.toml"
-        gt.write_text(_GARAGE_TOML_WITH_ADMIN)  # admin_token_file = /etc/garage/secrets/admin_token
+        gt.write_text(
+            _GARAGE_TOML_WITH_ADMIN
+        )  # admin_token_file = /etc/garage/secrets/admin_token
         secrets = tmp_path / "secrets"
         secrets.mkdir()
         (secrets / "admin_token").write_text("tok")
@@ -505,7 +509,9 @@ class TestDiscoverAdminApi:
     def test_url_but_no_token_when_inline_only(self, tmp_path: Path) -> None:
         # Inline admin_token, no file to point at: API found, token wired by hand.
         gt = tmp_path / "garage.toml"
-        gt.write_text('[admin]\napi_bind_addr = "0.0.0.0:3903"\nadmin_token = "inline"\n')
+        gt.write_text(
+            '[admin]\napi_bind_addr = "0.0.0.0:3903"\nadmin_token = "inline"\n'
+        )
         assert discover_admin_api(gt) == ("http://127.0.0.1:3903", "")
 
     def test_empty_when_file_missing(self, tmp_path: Path) -> None:

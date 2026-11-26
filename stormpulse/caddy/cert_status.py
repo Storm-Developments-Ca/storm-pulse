@@ -1,17 +1,8 @@
 """Handler for ``caddy_cert_status``.
 
-Read-only: answer "does Caddy serve a live, publicly-trusted TLS certificate
-for this domain right now?" by doing a localhost TLS handshake against Caddy's
-HTTPS listener with SNI set to the domain, then letting the system trust store
-judge the presented certificate.
-
-This is the authoritative backstop for the custom-domain CERT_PENDING ->
-ACTIVE transition. The primary path is certmagic
-cert-lifecycle log events; a dropped log line would otherwise strand the
-dashboard at "certificate pending" forever even though the site is serving.
-A handshake that verifies under the default context proves the cert is real
-(publicly issued, not Caddy's internal fallback CA), in date, and covers the
-domain. One outbound connection over loopback, no mutation.
+Read-only: a loopback TLS handshake to Caddy with SNI set to the domain,
+judged by the system trust store, proves a publicly issued, in-date cert.
+Backstop for CERT_PENDING -> ACTIVE when a certmagic log line is dropped.
 """
 
 from __future__ import annotations

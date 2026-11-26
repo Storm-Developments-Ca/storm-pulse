@@ -8,34 +8,22 @@ from __future__ import annotations
 
 from stormpulse.config import ParamDef
 
-# S3-strict bucket name (which Garage's bucket-create validator
-# enforces): 3-63 chars, lowercase alphanumeric + hyphens, must start
-# AND end alphanumeric. Garage CLI rejects names with leading
-# underscores, uppercase, or any underscore at all on S3-strict
-# deployments - see ``provision_bucket.py``'s throwaway-alias comment
-# for the empirical lesson.
+# S3-strict bucket name, as Garage's bucket-create validator enforces:
+# 3-63 chars, lowercase alphanumeric + hyphens, alphanumeric at both ends.
+# No underscores at all (see provision_bucket.py's throwaway-alias comment).
 BUCKET_NAME_PATTERN = r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]"
-# Garage internal bucket UUID. The full form is 64 lowercase hex chars;
-# the CLI displays a 16-char unique prefix and accepts either form as a
-# bucket reference. The ``garage_state`` snapshot pushed to Storm carries
-# the full 64-char form, so anywhere bucket_id rides as a parameter from
-# the dashboard, it arrives at full length. Match both.
+# Garage bucket UUID: full form is 64 hex, the CLI also accepts a 16-char
+# prefix. The dashboard sends the full form from garage_state. Match both.
 BUCKET_ID_PATTERN = r"[a-f0-9]{16,64}"
-# Key names are not S3-bucket-shaped; Garage allows the broader set.
-# Storm provisions keys as ``usr-<pk>-<bucket>-<tier>`` which uses
-# hyphens only, but other ops paths may include underscores or mixed
-# case for descriptive names.
+# Key names are not S3-bucket-shaped; Garage allows underscores and mixed case.
 KEY_NAME_PATTERN = r"[a-zA-Z0-9_][a-zA-Z0-9_-]*"
 KEY_ID_PATTERN = r"[a-zA-Z0-9]+"
 DOCUMENT_PATTERN = r"[a-zA-Z0-9._/-]+"
 
 
 # ----- Param factories for the high-frequency, always-required shapes -----
-# Each is declared once so its validation pattern can never drift across the
-# ~13 (bucket_name) / 8 (key_id, bucket_id) / 4 (local_alias) sites that use
-# it. The one-off params (key_name, aliases, tiers, credentials, ...) stay
-# inline as ParamDef: there is no repetition to collapse, and an inline
-# ParamDef shows its pattern and default at the spec site.
+# Declared once so the pattern cannot drift across sites. One-off params stay
+# inline as ParamDef, showing pattern and default at the spec site.
 
 
 def bucket_name_param(description: str) -> ParamDef:

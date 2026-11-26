@@ -1,21 +1,10 @@
 """Incomplete multipart uploads: storage the quota does not govern.
 
-The hole this file pins, measured against Garage v2.3.0:
-
-- An ordinary PUT past a bucket's max-size quota is refused (403).
-- A multipart PART past the same quota is accepted (200).
-- Those parts are resident on disk, invisible to ListObjectsV2, and reported
-  by the admin API only under ``unfinishedMultipartUpload*``.
-- DeleteBucket does NOT refuse a bucket holding only such parts.
-
-So a customer can park unbounded bytes outside their cap, and before this
-work the agent could not see them, did not report them, and told the customer
-"cleared" while they remained.
-
-None of that is a Garage bug to file; it is Garage's quota semantics. It is a
-capacity fact Storm has to account for, which is exactly what a wire test is
-for. If a future Garage starts counting MPU bytes against the quota, the
-enforcement test here goes red and that is good news worth reading.
+On Garage v2.3.0 a PUT past max-size is refused (403) but a multipart part is
+accepted (200), resident, invisible to ListObjectsV2, reported only under
+``unfinishedMultipartUpload*``, and DeleteBucket does not refuse it. Quota
+semantics, not a bug. If Garage starts counting MPU bytes, the enforcement
+test goes red, and that is good news.
 """
 
 from __future__ import annotations
@@ -161,7 +150,7 @@ async def test_clear_does_not_claim_empty_while_uploads_hold_data(
 ) -> None:
     """A clear over a bucket with an in-flight upload says so, and does not abort it.
 
-    Fail-safe KEEP: an upload seconds old is a live customer operation. The
+    Fail-safe KEEP: an upload seconds old is a live tenant operation. The
     clear removes every object, reports the upload it left alone, and names
     the command that would reclaim it.
     """
@@ -243,7 +232,7 @@ async def test_cleanup_uploads_keeps_an_upload_younger_than_the_cutoff(
     """The age bound is real: a young upload survives a cleanup that names an age.
 
     This is the fail-safe direction. If the cutoff were ignored, every cleanup
-    would destroy in-flight customer uploads, and it would look like success.
+    would destroy in-flight tenant uploads, and it would look like success.
     """
     upload_id = start_upload(wire, bucket.name, "young.bin")
     upload_part(wire, bucket.name, "young.bin", upload_id, b"I" * 100_000)
@@ -316,7 +305,7 @@ async def test_the_purge_clear_leaves_no_temporary_key_behind(
 ) -> None:
     """The purge's minted key is destroyed, and the outcome names which one.
 
-    A leaked purge key holds read/write on a customer bucket. The mint happens
+    A leaked purge key holds read/write on a tenant bucket. The mint happens
     before a ``finally`` that always deletes it; this is the only place that
     claim is checked against a real key store.
     """
@@ -336,9 +325,7 @@ async def test_the_purge_clear_leaves_no_temporary_key_behind(
     purge_key_id = outcome.extras["purge_key_id"]
     assert purge_key_id, outcome.extras
 
-    info, err = admin_api.get_key_info(
-        **wire.admin_kwargs, access_key_id=purge_key_id
-    )
+    info, err = admin_api.get_key_info(**wire.admin_kwargs, access_key_id=purge_key_id)
     assert info is None, f"the purge key {purge_key_id} survived the clear"
     assert admin_api.is_not_found(err), err
     assert outcome.extras["manual_cleanup_required"] == []

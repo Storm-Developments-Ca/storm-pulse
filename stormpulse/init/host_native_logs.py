@@ -100,19 +100,10 @@ def offer_caddy_log_group(config_path: Path) -> bool:
 def offer_caddy_events_log_group(config_path: Path) -> bool:
     """Offer to append the Caddy cert-events log_group; returns True if appended.
 
-    Certmagic lifecycle events (``tls.obtain`` etc.) go to Caddy's
-    process log, never the access log. Storm's custom-domain ACTIVE
-    flip waits on ``cert_obtained``, so a serving node must route those
-    loggers to a file and ship it - without this group the dashboard
-    sticks on CERTIFICATE PENDING forever while the site serves fine
-    (found live, 2026-06-11). The file exists only when the Caddyfile
-    has a global ``log cert_events`` block writing ``include tls`` to
-    ``events.log``; the 001-01-caddy-setup playbook carries it.
-
-    Same dual-signal trigger and idempotency contract as
-    ``offer_caddy_log_group``: ``[caddy]`` section in TOML OR the
-    events log on disk; silent no-op when already configured, no
-    signal, or the operator declines.
+    Certmagic events reach only Caddy's process log, and the custom-domain
+    ACTIVE flip waits on ``cert_obtained``; without this group a serving domain
+    stays CERTIFICATE PENDING. Needs a global ``log cert_events`` block writing
+    ``events.log``. Triggers and idempotency match ``offer_caddy_log_group``.
     """
     if _has_log_group(config_path, "caddy-events"):
         return False
@@ -124,7 +115,8 @@ def offer_caddy_events_log_group(config_path: Path) -> bool:
     ):
         return False
     _append_log_group(
-        config_path, _CADDY_EVENTS_LOG_GROUP_TEMPLATE,
+        config_path,
+        _CADDY_EVENTS_LOG_GROUP_TEMPLATE,
         path=str(DEFAULT_CADDY_EVENTS_LOG),
     )
     print(

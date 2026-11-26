@@ -5,7 +5,7 @@ adr:
   status: "Accepted"
   date: "2026-10-24"
   authors:
-    - "Mathew Storm (maintainer, decisions)"
+    - "Maintainer (decisions)"
     - "Claude (draft)"
   tags: ["jobs", "sdk", "integrations"]
 ---

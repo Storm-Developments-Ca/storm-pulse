@@ -1,26 +1,10 @@
 """Crash-recovery matrix (T23): a failure injected at every commit point in the
 install sequence must leave the state tree in one of three allowed recovery states.
 
-The three allowed states, and the points that land in each:
-
-* **No install** (no package tree, no receipt). The crash happened before, or at,
-  the package rename, so ``os.replace`` never blessed a tree. Points: temp
-  creation, a copied file, destination verification, mode normalization, the
-  package rename itself (a failed rename leaves the staged tree, which the
-  ``finally`` removes).
-* **Orphan package** (a sealed, read-only package tree with no receipt). The
-  rename succeeded but the receipt was never committed. ``doctor`` reports one
-  ``orphan_package`` warning, and a retry completes idempotently. Points: package
-  fsync, receipt-temp fsync, receipt replace (the temp is unlinked, so the
-  committed name is never a partial file).
-* **Healthy** (package tree plus a complete receipt). The crash happened after
-  the receipt's ``os.replace`` but before the parent-dir fsync, so the receipt is
-  durable-enough and fully formed. Point: receipt-parent fsync.
-
-Faithfulness: these tests do not stub the commit logic. They run the real code
-and make one chosen syscall raise at the target line, which is what a crash at
-that instant does. ``monkeypatch.undo()`` restores every patch before ``doctor``
-inspects the result.
+No install: crash at or before the package rename. Orphan package: renamed,
+no receipt; ``doctor`` warns ``orphan_package`` and a retry is idempotent.
+Healthy: crash after the receipt replace, before the parent fsync. The real
+code runs with one syscall made to raise; patches are undone before ``doctor``.
 """
 
 from __future__ import annotations
@@ -35,9 +19,17 @@ from stormpulse.integrations.external import digest, install, layout, ledger
 from stormpulse.integrations.external.model import Finding, InstallReceiptV1, Severity
 from tests.integrations.external._helpers import (
     approve as _approve,
+)
+from tests.integrations.external._helpers import (
     installed_dir as _installed_dir,
+)
+from tests.integrations.external._helpers import (
     keypair as _keypair,
+)
+from tests.integrations.external._helpers import (
     make_package as _make_package,
+)
+from tests.integrations.external._helpers import (
     state_dir as _state,
 )
 
@@ -81,7 +73,9 @@ def test_crash_before_commit_leaves_no_install(
     elif target == "seal_contents":
         monkeypatch.setattr(digest, "seal_contents", _boom)  # mode normalization
     elif target == "package_rename":
-        monkeypatch.setattr(os, "replace", _boom)  # first os.replace is the package rename
+        monkeypatch.setattr(
+            os, "replace", _boom
+        )  # first os.replace is the package rename
 
     with pytest.raises(OSError):
         install.commit_install(src, state_dir=state, agent_id="a")
@@ -99,7 +93,9 @@ def test_crash_at_package_fsync_leaves_orphan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     state, src, package_digest = _prepared(tmp_path)
-    monkeypatch.setattr(layout, "fsync_dir", _boom)  # first fsync_dir is the package dir
+    monkeypatch.setattr(
+        layout, "fsync_dir", _boom
+    )  # first fsync_dir is the package dir
 
     with pytest.raises(OSError):
         install.commit_install(src, state_dir=state, agent_id="a")

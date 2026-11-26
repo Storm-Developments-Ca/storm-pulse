@@ -62,7 +62,7 @@ def _replace_during_read(monkeypatch: pytest.MonkeyPatch, spool: Path) -> list[P
 def test_settling_a_replaced_segment_keeps_the_replacement(
     feeder: SpoolFeeder, spool: Path
 ) -> None:
-    """STAB-03: the emitter renames a new segment over a name still pending;
+    """The emitter renames a new segment over a name still pending;
     settling the old one must not delete the file that replaced it."""
     buf = events.buffer()
     seg = segment(spool, "0001.jsonl", seen("old"))

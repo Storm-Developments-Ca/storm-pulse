@@ -124,9 +124,7 @@ config_path = "/opt/garage/garage.toml"
 
     def test_legacy_state_push_interval_ignored(self, tmp_path: Path) -> None:
         # A deployed TOML may still carry the removed state_push_interval_seconds
-        # key (any value, even a once-invalid one). Updating the agent on that box
-        # must be a clean restart, so the key is ignored, never rejected: parse
-        # succeeds and the config carries no such field.
+        # (any value); it must be ignored, never rejected, so updates restart clean.
         path = _write_toml(
             tmp_path,
             """\

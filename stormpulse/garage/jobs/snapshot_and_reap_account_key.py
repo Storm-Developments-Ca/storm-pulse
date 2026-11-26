@@ -1,19 +1,10 @@
-"""Handler for ``garage_snapshot_and_reap_account_key``.
+"""Handler for ``garage_snapshot_and_reap_account_key``: leak-rotate steps 1+2.
 
-Leak-rotate steps 1+2: snapshot the old key's owned buckets,
-then delete the key object outright. Order is the whole point:
-
-  1. **Snapshot first** (GetKeyInfo) - capture the owned-bucket list BEFORE
-     anything destructive, so the list can never be lost when the key dies.
-  2. **Reap the object now** - DeleteKey, not a per-bucket deny. A live
-     compromised key keeps ``allow_create_bucket`` and could keep spawning
-     buckets through the whole convergence; deleting the object is the fastest,
-     most complete kill. It dies on the first successful admin-API delete.
-
-The new key inherits ownership afterward via converge-from-snapshot (Storm
-feeds this snapshot into ``garage_converge_account_key_rotation``). If the old
-key is already gone (404), the snapshot is empty and the reap is a no-op
-success (idempotent).
+Snapshot the old key's owned buckets (GetKeyInfo) before anything destructive,
+then DeleteKey outright: a live compromised key keeps ``allow_create_bucket``,
+so a per-bucket deny is too slow. The control plane feeds the snapshot to
+``garage_converge_account_key_rotation``. Already gone (404): empty snapshot,
+no-op success.
 """
 
 from __future__ import annotations
@@ -125,7 +116,7 @@ async def run_snapshot_and_reap_account_key(
     if kinfo is None:
         if admin_api.is_not_found(kerr):
             # Already gone: empty snapshot, nothing to reap. Fallback to
-            # manual re-claim is the customer's path (no snapshot to converge).
+            # manual re-claim is the account's path (no snapshot to converge).
             return _success(old_key_id, snapshot=[], started_at=started_at)
         return _failure(
             failure_reason=FailureReason.SNAPSHOT_READ_FAILED,
@@ -144,7 +135,7 @@ async def run_snapshot_and_reap_account_key(
         access_key_id=old_key_id,
     )
     if not (ok or admin_api.is_not_found(err)):
-        # The kill did not land: do NOT certify gone. Storm retries the whole
+        # The kill did not land: do NOT certify gone. The caller retries the whole
         # snapshot-and-reap (re-snapshot is idempotent).
         return _failure(
             failure_reason=FailureReason.REAP_FAILED,

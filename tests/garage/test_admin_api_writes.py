@@ -7,6 +7,7 @@ These back the provisioning migration off the Garage CLI: ``create_key``,
 and the failure mapping, so a bad write surfaces as ``(False/None, error)``,
 never an exception.
 """
+
 from __future__ import annotations
 
 import json
@@ -23,7 +24,7 @@ class _Admin(TypedDict):
 
 
 _ADMIN: _Admin = {"admin_url": "http://127.0.0.1:3903", "admin_token": "tok"}
-_PREFIX = "8742c023e7e97dc8"  # Storm's 16-char garage_bucket_id
+_PREFIX = "8742c023e7e97dc8"  # the control plane's 16-char garage_bucket_id
 _FULL_ID = _PREFIX + "0" * 48  # 64 chars
 _KEY_ID = "GK31c2f6a8b9d04e15f7c3a2b1"
 
@@ -68,7 +69,8 @@ def _body_of(call: dict[str, Any]) -> dict[str, Any]:
 
 class TestCreateKey:
     def test_posts_name_and_returns_secret(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         calls = _install(
             monkeypatch,
@@ -92,7 +94,8 @@ class TestCreateKey:
         assert "HTTP 500" in err
 
     def test_allow_create_bucket_adds_allow_block(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         # an account key is minted with the key-level
         # createBucket capability set; the per-bucket keys leave it off.
@@ -114,7 +117,8 @@ class TestCreateKey:
 
 class TestUpdateKey:
     def test_allow_toggles_create_bucket_on(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         calls = _install(monkeypatch)
         ok, err = admin_api.update_key(
@@ -126,7 +130,8 @@ class TestUpdateKey:
         assert _body_of(calls[-1]) == {"allow": {"createBucket": True}}
 
     def test_deny_toggles_create_bucket_off(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         # The count-backstop lever: past the bucket-count rail the flag is
         # cleared via the deny block, restored via allow when room opens.
@@ -176,7 +181,8 @@ class TestCreateBucket:
 
 class TestAllowBucketKey:
     def test_rw_resolves_then_grants_read_write(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         calls = _install(monkeypatch)
         ok, err = admin_api.allow_bucket_key(
@@ -206,7 +212,8 @@ class TestAllowBucketKey:
         }
 
     def test_unresolvable_prefix_skips_grant(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         calls = _install(monkeypatch, resolve_id=None)
         ok, err = admin_api.allow_bucket_key(
@@ -220,7 +227,8 @@ class TestAllowBucketKey:
 
 class TestDenyBucketKey:
     def test_posts_deny_with_permissions(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         calls = _install(monkeypatch)
         ok, err = admin_api.deny_bucket_key(
@@ -237,7 +245,8 @@ class TestDenyBucketKey:
 
 class TestAddBucketAliasLocal:
     def test_posts_local_alias_triple(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         calls = _install(monkeypatch)
         ok, err = admin_api.add_bucket_alias_local(
@@ -254,7 +263,8 @@ class TestAddBucketAliasLocal:
 
 class TestRemoveBucketAliasLocal:
     def test_posts_local_alias_triple(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         calls = _install(monkeypatch)
         ok, err = admin_api.remove_bucket_alias_local(
@@ -271,7 +281,8 @@ class TestRemoveBucketAliasLocal:
 
 class TestDeleteBucket:
     def test_resolves_then_deletes_by_id(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         calls = _install(monkeypatch)
         ok, err = admin_api.delete_bucket(bucket_ref=_PREFIX, **_ADMIN)
@@ -289,7 +300,8 @@ class TestDeleteBucket:
         assert calls[-1]["path"] == f"/v2/DeleteBucket?id={_FULL_ID}"
 
     def test_unresolvable_prefix_skips_delete(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         calls = _install(monkeypatch, resolve_id=None)
         ok, err = admin_api.delete_bucket(bucket_ref=_PREFIX, **_ADMIN)
@@ -300,7 +312,8 @@ class TestDeleteBucket:
 
 class TestDeleteKey:
     def test_deletes_by_id_query_param(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         calls = _install(monkeypatch)
         ok, err = admin_api.delete_key(access_key_id=_KEY_ID, **_ADMIN)

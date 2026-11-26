@@ -1,16 +1,8 @@
 """Investigation case-file types (the ``stormpulse investigate`` contract).
 
-Foundation layer: imports stdlib only. An Integration declares its
-investigations against these types; the CLI host owns rendering, exactly
-as the init wizard's host owns rendering (CORE-007 I2).
-
-Sealed vocabulary (CONTEXT.md): an Investigation is a one-shot,
-non-interactive run producing a Case file - one Verdict per suspect with
-its evidence line, then suggested next moves and named open questions.
-The guidance lives in the report's prose, never in prompts. A check that
-cannot see must say so: INCONCLUSIVE names precisely what is missing and
-the command that would supply it (the 2026-07-19 flap hunt's silent
-``journalctl -k`` empty-output trap, made impossible by construction).
+Foundation, stdlib only; the CLI host renders (CORE-007 I2). A one-shot Case
+file: one Verdict per suspect with evidence, next moves, open questions. A
+blind check is INCONCLUSIVE and names what is missing and the command to get it.
 """
 
 from __future__ import annotations

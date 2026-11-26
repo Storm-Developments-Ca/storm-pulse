@@ -102,10 +102,8 @@ def _as_artifact(
 # calls via contextvars, so a call three frames down knows why it ran.
 trigger_var: ContextVar[str] = ContextVar("stormpulse_event_trigger", default="")
 
-# Which command the work belongs to (the dispatch request id). Set by
-# the job manager beside ``trigger_var``, so every admin call a job's
-# handler makes carries the ref that stitches the command's whole story
-# together at read time. An explicit ``command_ref=`` field wins.
+# The dispatch request id the work belongs to, set by the job manager so every
+# admin call a handler makes carries it. An explicit ``command_ref=`` wins.
 command_ref_var: ContextVar[str] = ContextVar(
     "stormpulse_event_command_ref", default=""
 )
@@ -316,10 +314,8 @@ class EventBuffer:
                 out.append(self._buf.popleft())
             if out:
                 self._in_flight[batch_id] = out
-                # A control plane that never acks (old website, wrong deploy
-                # order) must not grow agent memory without bound within one
-                # session: evict the oldest in-flight batch past the cap and
-                # count its events as dropped, so the loss is on the record.
+                # A control plane that never acks must not grow memory: evict
+                # the oldest batch past the cap and count its events as dropped.
                 while len(self._in_flight) > MAX_IN_FLIGHT_BATCHES:
                     oldest = next(iter(self._in_flight))
                     self._dropped += len(self._in_flight.pop(oldest))

@@ -1,31 +1,11 @@
-"""Handler for ``garage_bucket_clear``.
+"""Handler for ``garage_bucket_clear``: bulk-delete a bucket via local S3.
 
-Bulk-deletes every object in a bucket via the local Garage S3 endpoint.
-Two modes, selected by the param shape:
-
-- Customer-secret mode (the dashboard clear): the customer's admin secret
-  rides in dispatch params, lives in process memory for the job's lifetime
-  only, and is never persisted or logged.
-- Credential-less mode (the purge clear): no secret in the
-  envelope, just the 16-char ``bucket_id``. The agent self-mints a temporary
-  key via the admin API, grants it on the bucket, attaches a throwaway local
-  alias to it, clears via that alias, and destroys the key. The alias step is
-  load-bearing: local aliases are key-scoped and S3 addresses buckets by
-  name, never by id, so the minted key resolves no name for the bucket until
-  it gets an alias of its own. The temporary secret is born, used, and
-  destroyed here; it never leaves the node and never appears in logs or the
-  command result.
-
-The first ListObjectsV2 page validates credentials before any delete (it
-is itself a signed request, so a wrong key raises S3AuthError there). The
-clear itself is a self-converging drain loop (see ``run_clear_bucket``): an
-empty list is the proof of success, so a transient delete failure is retried
-rather than failing the whole job.
-
-Failure reasons: ``auth_failed``, ``clear_stalled`` (drained what it could,
-the rest awaits a retry), and in credential-less mode
-``admin_api_unconfigured``, ``purge_key_mint_failed``,
-``purge_key_grant_failed``, ``purge_alias_failed``.
+Owner-secret mode: the secret lives in memory for the job only, never
+persisted or logged. Purge mode (``bucket_id`` only): mint a temp key, grant
+it, give it a throwaway local alias (S3 addresses by name and local aliases
+are key-scoped, so the key resolves nothing without one), clear, destroy.
+The temp secret never leaves the node. Failures: ``auth_failed``,
+``clear_stalled``, ``admin_api_unconfigured``, ``purge_*_failed``.
 """
 
 from __future__ import annotations
@@ -52,13 +32,13 @@ _DELETE_BATCH_SIZE = 250  # Keep each DeleteObjects well under the 30s socket re
 _MAX_REPORTED_ERRORS = 10  # Trim the errors array on the wire to keep messages small.
 _MAX_NO_PROGRESS_ROUNDS = 3  # Consecutive rounds freeing zero objects before giving up.
 # TODO: this hand-rolled drain loop exists only because Garage has no native
-# clear. Direction: the customer-credential mode leaves the ``garage`` group and
+# clear. Direction: the owner-credential mode leaves the ``garage`` group and
 # becomes an rclone-backed job (``rclone size`` for an exact total, ``rclone
 # delete`` never ``purge``, ``rclone size`` again as the convergence proof) on a
 # box that advertises ``rclone``. The credential-less mode splits: this node keeps
 # only the mint-a-throwaway-key / delete-it steps over the admin API, and the
 # delete itself runs on that same rclone job, on a key this node minted for it,
-# so no customer credential ever reaches a job. Behaviours the rclone job must
+# so no owner credential ever reaches a job. Behaviours the rclone job must
 # keep: no wall clock (the cap here only ever bounded custody of a credential),
 # a no-progress kill reported as ``clear_stalled`` with the window measured on a
 # real run rather than copied from _MAX_NO_PROGRESS_ROUNDS, and that window as a
@@ -92,15 +72,9 @@ def make_clear_bucket_handler(
 ) -> JobHandler | None:
     """Build a JobHandler for ``garage_bucket_clear`` from runtime params.
 
-    Two valid param shapes select the mode:
-
-    - ``bucket_name`` + ``s3_endpoint`` + ``region`` + ``access_key_id`` +
-      ``secret_access_key``: customer-secret clear.
-    - ``bucket_id`` + ``s3_endpoint`` + ``region``, no credentials:
-      credential-less purge clear.
-
-    Returns None if neither shape is satisfied - the caller emits a
-    structured no-handler failure rather than crashing.
+    ``bucket_name`` + endpoint + region + key pair selects owner-secret mode;
+    ``bucket_id`` + endpoint + region with no credentials selects purge.
+    None when neither fits, so the caller emits a structured failure.
     """
     has_key_id = bool(params.get("access_key_id"))
     has_secret = bool(params.get("secret_access_key"))
@@ -181,8 +155,8 @@ async def run_clear_bucket_credential_less(
 ) -> JobOutcome:
     """Mint a temporary key, alias it onto the bucket, clear, destroy the key.
 
-    The purge path: at purge time there is no customer
-    session, so no customer secret can ride in the envelope. The key is
+    The purge path: at purge time there is no bucket-owner session, so no
+    owner secret can ride in the envelope. The key is
     minted first; everything after runs under a finally that deletes it, so
     no failure path leaks a live key. Deleting the key drops its local
     alias with it.
@@ -200,7 +174,7 @@ async def run_clear_bucket_credential_less(
             started_at=started_at,
         )
 
-    # Agent-side naming, like provisioning: never the customer's chosen name.
+    # Agent-side naming, like provisioning: never the owner's chosen name.
     purge_name = f"{bucket_id[:8]}-purge"
 
     await progress("starting", 0, None, "Minting temporary purge key")
@@ -243,7 +217,7 @@ async def run_clear_bucket_credential_less(
             access_key_id=access_key_id,
         )
         if not key_deleted:
-            # A leaked purge key holds read/write on a customer bucket. Logged
+            # A leaked purge key holds read/write on a tenant bucket. Logged
             # HERE so the trail survives even when the clear raised or was
             # cancelled and no outcome ever reaches the wire.
             logger.error(
@@ -331,10 +305,8 @@ async def _clear_with_temp_key(
 
     outcome = await run_clear_bucket(progress, client, purge_alias)
 
-    # The purge path is allowed to abort in-flight uploads that an ordinary
-    # clear must leave alone: this bucket is being destroyed, so there is no
-    # live customer operation left to protect, and parts left behind are
-    # resident bytes nobody can reach or account for.
+    # Purge may abort in-flight uploads an ordinary clear must keep: the bucket
+    # is being destroyed, and leftover parts are unreachable resident bytes.
     aborted = await _abort_all_uploads(client, purge_alias)
     outcome.extras["uploads_aborted"] = aborted
     if aborted:
@@ -402,25 +374,11 @@ async def run_clear_bucket(
 ) -> JobOutcome:
     """Drain every object from ``bucket`` via the local Garage S3 endpoint.
 
-    A self-converging loop, not a two-phase list-then-delete: each round
-    lists one page from the front, deletes it in small batches, and re-lists.
-    An empty list IS the proof the bucket is clear - the fail-safe KEEP rule
-    holds structurally, since a key never positively deleted simply reappears
-    next round and gets retried. This absorbs the "Garage deleted it but the
-    response timed out" case (the deleted keys don't come back) and needs no
-    up-front total, so O(one page) memory regardless of bucket size.
-
-    Progress counts UP: objects deleted and bytes freed, both summed from
-    keys Garage positively confirmed. The dashboard draws an approximate bar
-    from the bucket size it already knows; the numbers here are exact.
-
-    Termination is guaranteed two ways: ``_MAX_NO_PROGRESS_ROUNDS`` consecutive
-    rounds that free zero objects (a stuck object, or Garage unreachable), and
-    a ``_MAX_WALL_SECONDS`` backstop. Either bails with the freed-so-far count,
-    leaving the rest for a later retry - re-dispatching a clear is idempotent
-    by design (an empty list is the only success proof), so resuming is safe.
-
-    Tests inject a fake ``GarageS3Client``; production wires the real one.
+    A self-converging loop: list one page, delete it in batches, re-list. An
+    empty list is the only success proof, so an unconfirmed delete just
+    reappears and is retried, and memory stays O(one page). Progress counts
+    confirmed deletes and bytes up. Gives up after ``_MAX_NO_PROGRESS_ROUNDS``
+    idle rounds or ``_MAX_WALL_SECONDS``; a re-dispatch resumes safely.
     """
     started_at = time.monotonic()
     deleted_total = 0
@@ -430,7 +388,7 @@ async def run_clear_bucket(
     last_transport: str | None = None
 
     # Leave the "0 objects" state immediately: a large bucket's first list can
-    # take a beat, and the customer must see the modal is alive before then.
+    # take a beat, and the caller must see the job is alive before then.
     await progress("running", 0, None, "Clearing", bytes_freed=0)
 
     while True:
@@ -443,10 +401,8 @@ async def run_clear_bucket(
                 started_at,
             )
 
-        # ListObjectsV2 is a signed request, so the first list doubles as the
-        # credential proof: a wrong key raises S3AuthError here. The auth branch
-        # must precede the generic S3Error (it is a subclass) so a wrong secret
-        # reports auth_failed, never a stalled-clear give-up.
+        # The first signed list is the credential proof. S3AuthError is caught
+        # before S3Error (its base) so a wrong secret reports auth_failed.
         try:
             page = await asyncio.to_thread(client.list_objects_v2, bucket)
         except S3AuthError as exc:
@@ -505,12 +461,9 @@ async def run_clear_bucket(
         else:
             no_progress_rounds = 0
 
-    # An empty object list is NOT proof the bucket holds nothing: multipart
-    # uploads that were started and never completed keep their parts resident
-    # on disk and are invisible to ListObjectsV2. Reporting "cleared" without
-    # this check tells the customer their bucket is empty while it still holds
-    # their bytes (and, since Garage does not count MPU parts against the
-    # quota, bytes the cap never governed).
+    # An empty list is not proof of empty: incomplete multipart parts stay
+    # resident and are invisible to ListObjectsV2 (and uncounted by quota), so
+    # "cleared" without this check would hide the bucket owner's bytes.
     unfinished = await _count_unfinished_uploads(client, bucket)
 
     await progress("finalizing", deleted_total, None, "Done", bytes_freed=bytes_freed)
@@ -550,7 +503,7 @@ async def _count_unfinished_uploads(client: GarageS3Client, bucket: str) -> int 
 
 
 def _clear_summary(deleted_total: int, unfinished: int | None) -> str:
-    """The operator- and customer-facing line. Never claims more than it knows."""
+    """The operator- and owner-facing line. Never claims more than it knows."""
     base = f"Cleared {deleted_total} object(s)"
     if unfinished is None:
         return f"{base}; could not check for incomplete multipart uploads"

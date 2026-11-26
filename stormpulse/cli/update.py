@@ -1,12 +1,8 @@
 """CLI handler for ``stormpulse update``.
 
-Wraps the canonical ``pipx install --force ...`` invocation so
-operators don't have to memorize the git URL, the package name, or
-the "don't trust ``pipx upgrade`` for this project" footgun. After
-install the wrapper restarts the agent's user unit by default --
-``pipx install --force`` replaces the binary on disk but the running
-process keeps the old code in memory until restart, so auto-restart
-is the correct default, not a cosmetic add-on.
+Wraps ``pipx install --force`` (``pipx upgrade`` is not trusted here), then
+restarts the agent's user unit by default: the running process keeps the old
+code in memory until restart.
 """
 
 from __future__ import annotations

@@ -1,12 +1,9 @@
 """Diagnostics over the installed state.
 
-Reports drift, corruption, revocation, and orphans as deterministic findings. It
-never imports a package and never repairs. It holds the state lock so it cannot
-observe a half-committed install, and it re-verifies the one file the digest
-cannot protect: the detached signature is excluded from the package digest, so
-doctor re-parses and re-verifies it, and cross-checks the receipt against the
-installed manifest, to enforce that local state still corresponds. Every entry in
-the state tree receives a status; nothing is silently skipped.
+Deterministic findings for drift, corruption, revocation and orphans; never
+imports or repairs. Holds the state lock, re-verifies the detached signature
+(outside the digest) and the receipt against the manifest. Every state entry
+gets a status.
 """
 
 from __future__ import annotations

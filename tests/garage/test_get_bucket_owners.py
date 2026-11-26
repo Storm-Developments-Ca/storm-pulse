@@ -1,8 +1,7 @@
 """Tests for stormpulse.garage.jobs.get_bucket_owners.
 
-Read-only: which access keys own a bucket. Storm
-matches the ids to AccountKey rows for the bucket-detail "created with account
-key X" line.
+Read-only: which access keys own a bucket. The control plane matches the ids
+to its account keys for a "created with account key X" line.
 """
 
 from __future__ import annotations
@@ -24,7 +23,9 @@ _BUCKET = "f1dc32249aa1d80a"
 
 def _make_config(*, configured: bool = True) -> GarageConfig:
     return GarageConfig(
-        enabled=True, container_name="garaged", garage_binary="/garage",
+        enabled=True,
+        container_name="garaged",
+        garage_binary="/garage",
         docker_binary="/usr/bin/docker",
         config_path=Path("/opt/garage/garage.toml"),
         admin_url="http://127.0.0.1:3903" if configured else "",
@@ -56,17 +57,30 @@ def _install(monkeypatch, info):
 
 async def _run(*, config=None) -> JobOutcome:
     return await run_get_bucket_owners(
-        progress=_Progress(), garage_config=config or _make_config(), bucket_id=_BUCKET,
+        progress=_Progress(),
+        garage_config=config or _make_config(),
+        bucket_id=_BUCKET,
     )
 
 
 @pytest.mark.asyncio
 async def test_returns_owner_key_ids(monkeypatch):
-    _install(monkeypatch, ({"keys": [
-        {"accessKeyId": "GKowner", "permissions": {"owner": True}},
-        {"accessKeyId": "GKrw", "permissions": {"read": True, "write": True}},
-        {"accessKeyId": "GKreader", "permissions": {"read": True}},
-    ]}, ""))
+    _install(
+        monkeypatch,
+        (
+            {
+                "keys": [
+                    {"accessKeyId": "GKowner", "permissions": {"owner": True}},
+                    {
+                        "accessKeyId": "GKrw",
+                        "permissions": {"read": True, "write": True},
+                    },
+                    {"accessKeyId": "GKreader", "permissions": {"read": True}},
+                ]
+            },
+            "",
+        ),
+    )
     outcome = await _run()
     assert outcome.success is True
     assert outcome.extras["owner_key_ids"] == ["GKowner"]

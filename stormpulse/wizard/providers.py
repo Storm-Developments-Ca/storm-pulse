@@ -1,10 +1,9 @@
-"""The capability-provider registry (P2, CORE-007).
+"""The capability-provider registry (CORE-007).
 
 Framework layer. A provider registers under a capability token; the engine looks
-it up by token and never imports the Feature that owns the capability (I13). In
-P2 no real provider is registered here (the ``caddy.drop_in.v1`` provider that
-mutates an operator's Caddy config lands with buckets-gate, P5); the registry and
-its dispatch are proven with a synthetic provider.
+it up by token and never imports the Feature that owns the capability (I13). No
+real provider is registered yet (``caddy.drop_in.v1`` lands with its first
+consumer); a synthetic provider proves the registry and its dispatch.
 """
 
 from __future__ import annotations

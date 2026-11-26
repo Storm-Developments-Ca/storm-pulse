@@ -1,6 +1,6 @@
 """Function 11: docs and comments stand on their own.
 
-A contributor reads this repository without Storm's others beside it. A line
+A contributor reads this repository with no other repository beside it. A line
 that points at one of them instead of describing the behaviour leaves a hole
 in the text. The far end of the agent's wire is "the control plane" (see
 CONTEXT.md); this walks every tracked text file for lines that point elsewhere,

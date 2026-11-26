@@ -13,9 +13,8 @@ from stormpulse.config import CommandSpec, ParamDef
 BUCKETS_CUSTOM_DOMAIN_CADDY_SYNC = "buckets_custom_domain_caddy_sync"
 CADDY_CERT_STATUS = "caddy_cert_status"
 
-# Region identifier: short lowercase alphanumeric + hyphen. Matches the
-# CustomerBucket.Region choices on the Django side (vancouver-1,
-# toronto-1, montreal-1).
+# Region identifier: short lowercase alphanumeric + hyphen (e.g. region-1),
+# matching the control plane's region names.
 _REGION_PATTERN = r"[a-z0-9][a-z0-9-]{0,40}[a-z0-9]"
 
 # A custom-domain FQDN: dotted labels, no scheme/path/port. Used only in
@@ -23,18 +22,13 @@ _REGION_PATTERN = r"[a-z0-9][a-z0-9-]{0,40}[a-z0-9]"
 # validated for hygiene like every other param.
 _DOMAIN_PATTERN = r"[a-zA-Z0-9.-]{1,253}"
 
-# authorize_bulk rides the wire as a string ('true'/'false') because the
-# command param contract is string-valued end to end. Only a deliberate
-# operator bulk op sets it true; the automated full-state path leaves it
-# false so a suspicious mass-delete trips the agent's delete rail.
+# authorize_bulk is a string because command params are strings end to end.
+# Only a deliberate operator bulk op sets it true, so an automated
+# mass-delete still trips the agent's delete rail.
 _BOOL_PATTERN = r"true|false"
 
-# Manifest-total size cap. The manifest is a JSON object mapping each
-# serving bucket's id to its Caddy fragment. This cap bounds the whole
-# wire frame (the runaway-memory / oversized-frame guard the single
-# fragment cap used to carry). At a few hundred bytes per bucket plus
-# JSON overhead, 1MB covers thousands of serving buckets in one region,
-# well beyond solo-founder-scale ops.
+# Whole-manifest cap (bucket id -> Caddy fragment), the oversized-frame guard.
+# At a few hundred bytes per bucket, 1MB covers thousands of serving buckets.
 _MANIFEST_MAX_BYTES = 1_000_000
 
 # Tenant IDs become filenames; restrict characters and length to block traversal.

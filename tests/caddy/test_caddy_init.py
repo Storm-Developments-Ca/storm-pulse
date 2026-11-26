@@ -277,10 +277,8 @@ class TestRunCaddyInit:
     ) -> None:
         cfg = tmp_path / "stormpulse.toml"
         cfg.write_text('[agent]\nid = "x"\n')
-        # Main Caddyfile WITHOUT any import - verify_drop_in_imported
-        # returns an error message, the orchestrator switches to the
-        # warn-with-default-no path. We answer 'n' to "write anyway?"
-        # to confirm the abort.
+        # No import in the main Caddyfile: the orchestrator warns with a
+        # default of no, and answering 'n' to "write anyway?" aborts.
         caddyfile = tmp_path / "Caddyfile"
         caddyfile.write_text(":80 { respond \"ok\" }\n")
 

@@ -18,7 +18,7 @@ from stormpulse.garage.state import collect_garage_state
 from stormpulse.integrations import Freshness
 
 ADMIN_URL = "http://127.0.0.1:3903"
-# A full 64-char Garage bucket id; Storm stores its first 16 chars.
+# A full 64-char Garage bucket id; the control plane stores its first 16 chars.
 FULL_ID = "f1dc32249aa1d80a" + "0" * 48
 FULL_ID_2 = "abcdef9876543210" + "1" * 48
 NODE_ID = "a8bfb94f8a2786f74c227c75a690846b915560c08dc8a0c8681b980082d0a4b9"
@@ -308,7 +308,7 @@ class TestCollectGarageState:
         assert bucket.website_error_document == "404.html"
 
     def test_alias_less_bucket_collected(self, tmp_path: Path) -> None:
-        """Buckets with no global alias still collect; alias is empty, id is full."""
+        """A bucket with no global alias still collects; alias is empty, id is full."""
         cfg = _make_config(tmp_path)
         info = _admin_info(FULL_ID, bytes_=5800, objects=2)
         with _patched(

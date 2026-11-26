@@ -17,7 +17,7 @@ MAKEFILE = ROOT / "Makefile"
 # `gates` is `check` with the recipe's diff-scoped targets moved into `gates-clone`.
 CLONE_TARGETS = re.compile(r"^CLONE_TARGETS\s*:=(.*)$", re.MULTILINE)
 
-# The dependency-cadence workflow runs a Storm-private tool on its own image;
+# The dependency-cadence workflow runs a private tool on its own image;
 # the Tests workflow is the public one and every job in it shares one image.
 CI_IMAGE = re.compile(r"^\s+image: (\S+)$", re.MULTILINE)
 JOB_RUNNER = re.compile(r"^  ([a-z][a-z0-9-]*):\n    runs-on: (\S+)", re.MULTILINE)

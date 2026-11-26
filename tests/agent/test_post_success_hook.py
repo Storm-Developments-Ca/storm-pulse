@@ -99,10 +99,8 @@ def test_post_success_hook_present_for_mutation(
 def test_post_success_hook_none_for_self_reconciling(
     agent_with_garage: Callable[..., Agent],
 ) -> None:
-    # A self_reconciling command (set_quota, converge) is dispatched repeatedly by
-    # a reconciliation loop, so no single success warrants a push; the hook honors
-    # the flag, never a hardcoded command name. (Which specs carry the flag is
-    # tested in tests/garage against the real registry.)
+    # A self_reconciling command repeats in a loop, so no single success warrants
+    # a push; the hook reads the flag, never a command name (specs: tests/garage).
     ag = agent_with_garage()
     assert (
         post_success_hook(

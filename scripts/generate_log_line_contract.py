@@ -1,16 +1,8 @@
 """Write ``log-line-contract.json`` from the declared log-line shapes.
 
-Run after changing what any parser emits: `make log-line-contract`. The
-generated file is checked in and reviewed like source, because a consumer in
-another repository vendors it and asserts against it.
-
-Deliberately NOT part of ``wire-contract.json``: that artifact's digest is
-advertised at register and gates a destructive-sweep refusal, so a logging
-change must not be able to move it.
-
-Always exits 0, including when it rewrote the file. The drift check belongs to
-the test suite, which already fails; a generator that also failed would be a
-second gate on one condition.
+Run `make log-line-contract` after changing a parser; another repo vendors the
+output. Kept out of ``wire-contract.json``, whose digest gates a destructive-sweep
+refusal. Always exits 0: the test suite owns the drift check.
 """
 
 from __future__ import annotations
@@ -20,7 +12,9 @@ from pathlib import Path
 
 from stormpulse.logging.wire_shape import render_log_line_contract
 
-LOG_LINE_CONTRACT_PATH = Path(__file__).resolve().parent.parent / "log-line-contract.json"
+LOG_LINE_CONTRACT_PATH = (
+    Path(__file__).resolve().parent.parent / "log-line-contract.json"
+)
 
 
 def main() -> int:

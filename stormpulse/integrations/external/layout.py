@@ -1,4 +1,4 @@
-"""Shared on-disk primitives for the P1 loader.
+"""Shared on-disk primitives for the external loader.
 
 State-dir layout, one advisory lock over every mutation, atomic write with
 fsync, canonical JSON, and a UTC timestamp. Trust records, package trees, and
@@ -17,7 +17,7 @@ import tempfile
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -73,7 +73,9 @@ def ensure_layout(state_dir: Path) -> None:
 
 
 def canonical_json(obj: Any) -> bytes:
-    text = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    text = json.dumps(
+        obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
     return (text + "\n").encode("utf-8")
 
 
@@ -137,4 +139,4 @@ def state_lock(state_dir: Path) -> Iterator[None]:
 
 
 def now_rfc3339() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")

@@ -21,7 +21,7 @@ rpc_secret = "0000000000000000000000000000000000000000000000000000000000000001"
 s3_region = "garage"
 api_bind_addr = "[::]:3900"
 # Path-style to 127.0.0.1 never matches this suffix (the s3_api.root_domain
-# trap, core/buckets-customer-truth.md). Kept unresolvable on purpose so a
+# trap). Kept unresolvable on purpose so a
 # test cannot accidentally depend on vhost-style addressing.
 root_domain = ".s3.test.localhost"
 

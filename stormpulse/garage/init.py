@@ -21,12 +21,9 @@ _GARAGE_CONFIG_SEARCH_PATHS = [
     Path("./garage.toml"),
 ]
 
-# Rootless convention: config lives under each admin user's home so the
-# rootless daemon (running as that user) can bind-mount it without sudo
-# gymnastics. Glob across /home/*/
-# so the wizard auto-detects on such a layout without forcing
-# --garage-config. Checked after the fixed paths above so existing
-# installs at /opt/garage/ continue to win when both exist.
+# Rootless layout: config under each admin user's home so the user-run daemon
+# can bind-mount it without sudo. Checked after the fixed paths, so existing
+# /opt/garage/ installs win when both exist.
 _GARAGE_CONFIG_GLOB_PATTERNS = [
     "/home/*/garage/etc/garage.toml",
 ]
@@ -49,17 +46,11 @@ def find_garage_config(override: str | None = None) -> Path | None:
 
 
 def _find_compose_file(garage_dir: Path) -> Path | None:
-    """Locate the Garage compose file relative to where garage.toml lives.
+    """Locate the Garage compose file: alongside garage.toml, then one level up.
 
-    Searches alongside the config first, then one level up. The Storm
-    rootless convention is ``~/<name>/etc/garage.toml`` for config with
-    the compose file at ``~/<name>/docker-compose.yml`` -- one directory
-    above the config. Older installs keep both alongside each other, so
-    the alongside-search still wins when both exist.
-
-    Returns the first match or ``None``. OSError from ``is_file()`` (a
-    parent dir we cannot stat into) degrades to "not found here" rather
-    than aborting the wizard.
+    The rootless layout is ``~/<name>/etc/garage.toml`` with compose at
+    ``~/<name>/docker-compose.yml``; older installs keep both together and
+    still win. OSError from ``is_file()`` degrades to "not found here".
     """
     search_dirs = [garage_dir, garage_dir.parent]
     for d in search_dirs:
@@ -152,7 +143,7 @@ def _resolve_host_token_path(garage_config_path: Path, token_file_raw: str) -> s
 
     garage.toml's ``admin_token_file`` is the path inside Garage's container
     (bind-mounted), which the host agent usually cannot read. Try the raw value
-    first (host-native installs), then the Storm rootless convention of a
+    first (host-native installs), then the rootless convention of a
     ``secrets/`` dir alongside garage.toml on the host. Returns "" if neither is
     a readable file, so init never emits a path that crash-loops the agent.
     """
@@ -171,14 +162,11 @@ def _resolve_host_token_path(garage_config_path: Path, token_file_raw: str) -> s
 def discover_admin_api(garage_config_path: Path) -> tuple[str, str]:
     """Read garage.toml's ``[admin]`` block, return ``(admin_url, admin_token_file)``.
 
-    Derives the loopback admin URL from ``api_bind_addr`` (a ``0.0.0.0`` / ``::``
-    bind becomes ``127.0.0.1`` since the agent connects from the same host) and
-    resolves a *host-readable* token path (garage.toml's value is container-
-    relative, so it is re-rooted against the host secrets dir and verified to
-    exist). Either element is "" when not found: ``("", "")`` if the admin API
-    isn't enabled, ``(url, "")`` if it is but no readable token file was located
-    (the operator then wires the token by hand rather than init writing a path
-    that doesn't exist on the host).
+    A ``0.0.0.0`` / ``::`` bind becomes ``127.0.0.1`` (agent is on the host).
+    The token path is container-relative, so it is re-rooted against the host
+    secrets dir and must exist. ``("", "")`` means no admin API; ``(url, "")``
+    means no readable token, so the operator wires it rather than init writing
+    a path missing on the host.
     """
     try:
         with open(garage_config_path, "rb") as f:
@@ -357,7 +345,7 @@ def run_garage_init(
         )
 
     # Detect container name from compose file. Searches alongside
-    # garage.toml first, then one directory up (Storm etc/ layout).
+    # garage.toml first, then one directory up (rootless etc/ layout).
     container_name = "garaged"
     compose_path = _find_compose_file(garage_config.parent)
     if compose_path is not None:

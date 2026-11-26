@@ -34,12 +34,8 @@ _GARAGE_S3_RE = re.compile(
     r"(?P<path>\S+)\s*$"
 )
 
-# Garage's error line (v2.3.0+, "log api error in one self-sufficient line"):
+# Garage v2.3.0+ error line, logged after the handler answers; only it says whether the named key signed. 5xx at WARN.
 #   2026-04-10T13:23:52.001Z  INFO garage_api_common::generic_server: error 404 Not Found, Key not found in response to 192.0.2.10 (via [::1]:37780) (key GK...) HEAD /bucket/object
-# Written AFTER the request line, once the handler has answered. The status
-# is what makes it worth a row of its own: the request line is logged before
-# the signature is checked, so only this line says whether the key that
-# signed was the key that was named. Server errors log at WARN.
 _GARAGE_S3_ERROR_RE = re.compile(
     r"(?P<ts>\S+)\s+(?:INFO|WARN)\s+garage_api_common::generic_server:\s+"
     r"error\s+(?P<status>\d{3})\b.*\s+in response to\s+"
@@ -92,7 +88,7 @@ def parse_garage_s3(line: str) -> dict[str, Any] | None:
     """Parse a Garage S3 access log line.
 
     Returns ``None`` for non-matching lines, admin API noise, or
-    anything that doesn't look like a customer-facing request.
+    anything that doesn't look like a tenant-facing request.
     """
     stripped = _ANSI_ESCAPE_RE.sub("", line.rstrip("\r\n"))
     # Docker source prepends its own timestamp. Strip it only when the
@@ -102,7 +98,7 @@ def parse_garage_s3(line: str) -> dict[str, Any] | None:
         stripped = docker_prefix.group(2)
     truncated_line, truncated = _truncate(stripped)
 
-    # The S3 access log format first (customer-facing requests), then the
+    # The S3 access log format first (tenant-facing requests), then the
     # error line the same request leaves when it failed: one row each, the
     # second carrying the status the first cannot know yet.
     m = _GARAGE_S3_RE.fullmatch(truncated_line)
@@ -236,9 +232,8 @@ def _parse_cert_event(obj: dict[str, Any], *, truncated: bool) -> dict[str, Any]
 
     certmagic logs lifecycle events under loggers like 'tls.obtain',
     'tls.cache.maintenance', etc. They have 'msg' but no 'request'. Pass
-    them through with cert-relevant fields preserved; Storm's
-    _detect_caddy_cert_event classifies which ones are cert_obtained /
-    cert_renewed / cert_failed downstream.
+    them through with cert-relevant fields preserved; the control plane
+    classifies which ones are cert_obtained / cert_renewed / cert_failed.
     """
     logger_name = obj.get("logger")
     msg = obj.get("msg")
@@ -389,15 +384,10 @@ _DJANGO_RE = re.compile(
 def parse_django(line: str) -> dict[str, Any] | None:
     """Parse a Django application log line from a docker source.
 
-    Lifts ts/logger/level out of the standard ``%(asctime)s %(name)s
-    %(levelname)s %(message)s`` layout so application lines land with a
-    real ``level`` instead of unattributed text. The asctime carries no
-    zone; it is taken as UTC (every Storm container runs UTC).
-
-    Lines that don't match (traceback bodies, daphne access lines, print
-    output) pass through with the docker timestamp, like ``docker_raw``.
-    Dropping them would eat traceback bodies, the most valuable lines a
-    web app group ships.
+    Lifts ts/logger/level from the standard ``%(asctime)s %(name)s
+    %(levelname)s %(message)s`` layout; the zoneless asctime is taken as UTC.
+    Non-matching lines pass through like ``docker_raw``: dropping them would
+    eat traceback bodies.
     """
     stripped = line.rstrip("\r\n")
     if not stripped:
@@ -431,15 +421,9 @@ def parse_django(line: str) -> dict[str, Any] | None:
 def parse_journald(line: str) -> dict[str, Any] | None:
     """Parse one ``journalctl --output=json`` record.
 
-    The journal already holds a timestamp and the message separately, so this
-    is a field lookup rather than a regex: ``__REALTIME_TIMESTAMP`` is
-    microseconds since the epoch as a decimal string, ``MESSAGE`` is the line
-    the service wrote.
-
-    Returns ``None`` for anything that is not a usable record. ``MESSAGE`` is a
-    list of byte values rather than a string when the service emitted output
-    that is not valid UTF-8; that is dropped rather than guessed at, so a
-    binary-spewing unit cannot inject arbitrary bytes into the log stream.
+    A field lookup: ``__REALTIME_TIMESTAMP`` (epoch microseconds) and
+    ``MESSAGE``. ``None`` for unusable records, including a non-UTF-8
+    ``MESSAGE`` (a byte list), so a unit cannot inject arbitrary bytes.
     """
     stripped = line.rstrip("\r\n")
     if not stripped:

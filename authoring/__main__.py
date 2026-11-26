@@ -1,10 +1,9 @@
-"""``python -m authoring`` - the release-side signer CLI (never on a node).
+"""Release-side signer CLI; never runs on a node.
 
   python -m authoring keygen --private-out storm.key --public-out storm.pub
-  python -m authoring sign  <source-tree> <dest-tree> --key storm.key
+  python -m authoring sign <source-tree> <dest-tree> --key storm.key
 
-The public key from ``keygen`` is what an operator approves with
-``stormpulse integration publisher add`` (or what the enroll bundle seeds).
+Operators approve the public key with ``stormpulse integration publisher add``.
 """
 
 from __future__ import annotations

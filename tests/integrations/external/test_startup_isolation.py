@@ -1,10 +1,8 @@
-"""Agent startup is inert to external-loader state (T29) and P1 operations never
-touch the built-in registry (T30).
+"""Agent startup is inert to external-loader state (T29) and loader operations
+never touch the built-in registry (T30).
 
-The external loader is a local operator surface with no runtime coupling in P1:
-the agent bootstrap does not read the integrations state tree and does not import
-any installed package. These tests pin that separation empirically, so a later
-phase cannot quietly wire loading into startup without turning one of them red.
+Bootstrap does not read the install state tree or import an installed package;
+a change that quietly wires that into startup turns one of these red.
 """
 
 from __future__ import annotations
@@ -13,19 +11,32 @@ import json
 from pathlib import Path
 
 from stormpulse.agent.bootstrap import build_agent_dependencies
-from stormpulse.integrations.external import doctor, inspection, install, layout, ledger, trust
+from stormpulse.integrations.external import (
+    doctor,
+    inspection,
+    install,
+    layout,
+    ledger,
+    trust,
+)
 from stormpulse.integrations.registry import registered_integrations
+from tests.helpers import build_config
 from tests.integrations.external._helpers import (
     approve as _approve,
+)
+from tests.integrations.external._helpers import (
     keypair as _keypair,
+)
+from tests.integrations.external._helpers import (
     make_package as _make_package,
+)
+from tests.integrations.external._helpers import (
     state_dir as _state,
 )
-from tests.helpers import build_config
 
 
 def _seed_malicious_state(state: Path) -> Path:
-    """Write hostile P1 state: a corrupt receipt, a fake package tree whose entry
+    """Write hostile loader state: a corrupt receipt, a fake package tree whose entry
     module would create a marker if it were ever imported, and a garbage publisher
     record. Returns the marker path that must never come into existence."""
     layout.ensure_layout(state)
@@ -33,11 +44,15 @@ def _seed_malicious_state(state: Path) -> Path:
     fake_hex = "de" * 32
     pkg = layout.packages_dir(state) / fake_hex
     pkg.mkdir(parents=True)
-    (pkg / "code.py").write_text(f"from pathlib import Path\nPath({str(marker)!r}).write_text('x')\n")
+    (pkg / "code.py").write_text(
+        f"from pathlib import Path\nPath({str(marker)!r}).write_text('x')\n"
+    )
     corrupt = layout.receipts_dir(state) / "obs"
     corrupt.mkdir(parents=True)
     (corrupt / f"{fake_hex}.json").write_text("{ this is not valid json")
-    (layout.publishers_dir(state) / f"sha256_{fake_hex}.json").write_text(json.dumps({"garbage": True}))
+    (layout.publishers_dir(state) / f"sha256_{fake_hex}.json").write_text(
+        json.dumps({"garbage": True})
+    )
     return marker
 
 
@@ -62,7 +77,7 @@ def test_t30_builtin_registry_unchanged_across_p1_ops(tmp_path: Path) -> None:
     integrations_before = [i.id for i in registered_integrations()]
     registry_before = _registry(cfg)
 
-    # A full P1 lifecycle: approve, inspect, install, list, doctor, revoke.
+    # A full loader lifecycle: approve, inspect, install, list, doctor, revoke.
     private, fingerprint = _keypair()
     state = _state(tmp_path)  # loader state, separate from the agent's config dir
     _approve(state, tmp_path, private)

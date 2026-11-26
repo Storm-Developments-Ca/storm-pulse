@@ -45,7 +45,7 @@ The control plane's sign-off checklist needs to dispatch operator-authored verif
 **Negative:**
 
 - Persistence implanted during an unsealed window survives reseal. Property of any kill-switch design; communicated at unseal time. Binary-integrity scan and `bwrap` confinement are tracked follow-ups.
-- An operator who never reseals leaves the hatch open forever. Nag logs, banner, and PulseLogger make this visible but don't physically close it. Storm-side paging on long-unsealed agents is a dashboard follow-up.
+- An operator who never reseals leaves the hatch open forever. Nag logs, banner, and PulseLogger make this visible but don't physically close it. Paging on long-unsealed agents is a control-plane follow-up.
 - Multi-playbook servers stay unsealed for the duration of all their cycles. Dashboard UX should be honest that sealing closes the hatch for every playbook on the server.
 
 ## Alternatives considered

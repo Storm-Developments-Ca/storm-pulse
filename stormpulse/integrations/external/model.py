@@ -1,4 +1,4 @@
-"""Frozen typed records and the failure taxonomy for the P1 external loader.
+"""Frozen typed records and the failure taxonomy for the external loader.
 
 Pure data and errors. No I/O, no execution. Every record is
 frozen and keyword-only so a caller cannot build a half-formed value positionally
@@ -50,15 +50,15 @@ class Severity(StrEnum):
 class FailureCode(StrEnum):
     """Terminal failure classes. The value is the stable code."""
 
-    F1 = "F1"    # source missing / not a directory
-    F2 = "F2"    # unsafe path / type / name
-    F3 = "F3"    # traversal size / count limit
-    F4 = "F4"    # manifest / signature schema
-    F5 = "F5"    # unsupported key / algorithm
-    F6 = "F6"    # digest / signature mismatch
-    F7 = "F7"    # unknown / revoked publisher
-    F8 = "F8"    # hostname confirmation
-    F9 = "F9"    # trust-record conflict / corruption
+    F1 = "F1"  # source missing / not a directory
+    F2 = "F2"  # unsafe path / type / name
+    F3 = "F3"  # traversal size / count limit
+    F4 = "F4"  # manifest / signature schema
+    F5 = "F5"  # unsupported key / algorithm
+    F6 = "F6"  # digest / signature mismatch
+    F7 = "F7"  # unknown / revoked publisher
+    F8 = "F8"  # hostname confirmation
+    F9 = "F9"  # trust-record conflict / corruption
     F10 = "F10"  # target digest path corrupt
     F11 = "F11"  # receipt corrupt / missing package
     F12 = "F12"  # lock unavailable
@@ -68,12 +68,14 @@ class FailureCode(StrEnum):
 
 
 class PackageError(Exception):
-    """A terminal P1 failure carrying its taxonomy code.
+    """A terminal loader failure carrying its taxonomy code.
 
     ``path`` is always package-relative, never a source-absolute path.
     """
 
-    def __init__(self, code: FailureCode, message: str, *, path: str | None = None) -> None:
+    def __init__(
+        self, code: FailureCode, message: str, *, path: str | None = None
+    ) -> None:
         super().__init__(f"{code.value}: {message}")
         self.code = code
         self.message = message
@@ -135,13 +137,9 @@ class InstallReceiptV1:
 class SealedGrantV1:
     """The operator's execution authority for one installed package (CORE-007 D3).
 
-    Distinct from an install receipt: a receipt attests bytes were installed and
-    which key signed them; a grant authorizes RUNNING that code. The loader reads
-    grants, never receipts. Binds every digest so any change invalidates the
-    grant - authority never carries across versions. ``granted_capabilities`` is
-    the whole set the package requested (grant is all-or-nothing); revocation is
-    the capability-specific overlay (D3): ``revoked_capabilities`` fences those
-    tokens while the rest keep their authority.
+    A receipt attests bytes and signer; a grant authorizes RUNNING the code.
+    Binds every digest, so authority never crosses versions. Granting is
+    all-or-nothing; ``revoked_capabilities`` fences single tokens (D3).
     """
 
     agent_id: str

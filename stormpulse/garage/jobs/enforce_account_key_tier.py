@@ -1,23 +1,10 @@
-"""Handler for ``garage_enforce_account_key_tier``.
+"""Handler for ``garage_enforce_account_key_tier``: grants never exceed the tier.
 
-Enforce the invariant "an account key's per-bucket grants never exceed its
-tier." Reads the key's actual grants from Garage, and for every bucket where
-the grant sits above the tier, narrows it with a precise set (allow the tier's
-permissions, deny the rest), the same primitive attach uses.
-
-Two disciplines make this safe to run on demand and from a cron backstop:
-
-- **All-or-nothing on stranding.** Before changing anything, every bucket whose
-  owner grant would be removed is checked for ANOTHER owner via GetBucketInfo.
-  If removing this key's owner would leave a bucket with no owner at all, the
-  whole job aborts and reports the at-risk buckets, making no changes. The
-  customer claims a per-bucket admin key on each, then retries. The check runs
-  against real Garage state, not Storm's stored rows.
-- **Idempotent.** Re-running when every grant is already at or below the tier is
-  a no-op, so the eager dispatch (on a tier change) and the cron backstop call
-  the same handler against the same target (the tier) without drift.
-
-All Garage interaction is the admin HTTP API, never the CLI.
+Narrows each over-tier grant with a precise set (allow tier, deny rest), as
+attach does. All-or-nothing: if dropping this key's owner would leave any
+bucket ownerless (checked live via GetBucketInfo), it aborts, changes
+nothing, and reports those buckets. Idempotent, so the eager dispatch and the
+cron backstop share it. Admin HTTP API only, never the CLI.
 """
 
 from __future__ import annotations
@@ -177,7 +164,7 @@ async def run_enforce_account_key_tier(
             strand_risk.append(bid[:16])
 
     if strand_risk:
-        # Block the whole demote: no changes made. The customer claims an admin
+        # Block the whole demote: no changes made. The account claims an admin
         # key on each, then retries.
         return _failure(
             failure_reason=FailureReason.WOULD_STRAND,

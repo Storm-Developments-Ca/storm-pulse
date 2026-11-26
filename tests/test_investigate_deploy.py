@@ -1,21 +1,16 @@
 """Tests for ``stormpulse investigate deploy`` (ADR CORE-009).
 
-Two halves, and the split is the ADR's fitness-function seam:
-
-- **Judges** are pure functions over fetched text, so every verdict path is
-  exercised with string fixtures and no host.
-- **The bounded walk** touches a filesystem, but its bounds ARE the refusal
-  (decision 4), so they are exercised against a fixture tree that contains a
-  match the walk must decline to report.
+Judges are pure, so every verdict runs on string fixtures. The bounded walk's
+bounds ARE the refusal (decision 4), so a fixture tree holds a match it must
+decline to report.
 """
 
 from __future__ import annotations
 
-from typing import Any
-
 import os
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -135,7 +130,8 @@ class TestUnitJudge:
 
     def test_loaded_but_dead_is_installed_and_not_running(self) -> None:
         state = judge_unit_show(
-            "system", "LoadState=loaded\nActiveState=failed\nFragmentPath=/x\n",
+            "system",
+            "LoadState=loaded\nActiveState=failed\nFragmentPath=/x\n",
         )
         assert state.installed
         assert not state.running
@@ -155,10 +151,8 @@ class TestProcessJudge:
     def test_a_command_line_that_merely_mentions_the_subject_is_not_a_sighting(
         self,
     ) -> None:
-        # Earned by the 2026-09-07 smoke run, which reported CLEARED (a guard
-        # process is on the box) on a box where the only matches were a log
-        # path in an unrelated program's arguments. The question is what is
-        # RUNNING, so the test is the program, not the command line.
+        # A path in another program's arguments is not a sighting: the test is
+        # what is RUNNING, the program, not the command line.
         found = judge_processes(self._PS, "storm-buckets-guard", frozenset(), 999)
         assert all(p.pid != 303 for p in found)
 
@@ -177,7 +171,10 @@ class TestProcessJudge:
         # filters both miss it.
         ps = "  700   700 /usr/bin/storm-buckets-guard-wrapper\n" + self._PS
         found = judge_processes(
-            self._PS + ps, "storm-buckets-guard", frozenset({700}), 999,
+            self._PS + ps,
+            "storm-buckets-guard",
+            frozenset({700}),
+            999,
         )
         assert all(p.pid != 700 for p in found)
 
@@ -220,7 +217,10 @@ class TestArtifactJudge:
     def test_splits_on_the_expected_root(self) -> None:
         inside = Artifact(Path("/home/storm/guard/g"), 1, datetime(2026, 1, 1), True)
         outside = Artifact(
-            Path("/home/storm/buckets-guard/g"), 2, datetime(2026, 1, 1), False,
+            Path("/home/storm/buckets-guard/g"),
+            2,
+            datetime(2026, 1, 1),
+            False,
         )
         assert judge_artifacts((inside, outside)) == ((inside,), (outside,))
 
@@ -230,7 +230,10 @@ class TestBoundedWalk:
         (tmp_path / "guard").mkdir()
         (tmp_path / "guard" / "storm-guard").write_bytes(b"x" * 10)
         found = walk_artifacts(
-            (tmp_path,), "guard", tmp_path / "guard", max_depth=3,
+            (tmp_path,),
+            "guard",
+            tmp_path / "guard",
+            max_depth=3,
         )
         assert [a.path.name for a in found.artifacts] == ["storm-guard"]
         assert found.artifacts[0].size == 10
@@ -238,14 +241,18 @@ class TestBoundedWalk:
         assert not found.capped
 
     def test_residue_outside_the_expected_root_is_reported_as_outside(
-        self, tmp_path: Path,
+        self,
+        tmp_path: Path,
     ) -> None:
         # The 2026-09-07 alpha shape: the unit installs to guard/, the disk
         # holds buckets-guard/.
         (tmp_path / "buckets-guard").mkdir()
         (tmp_path / "buckets-guard" / "storm-buckets-guard").write_bytes(b"x")
         found = walk_artifacts(
-            (tmp_path,), "guard", tmp_path / "guard", max_depth=3,
+            (tmp_path,),
+            "guard",
+            tmp_path / "guard",
+            max_depth=3,
         )
         assert len(found.artifacts) == 1
         assert not found.artifacts[0].inside_expected_root
@@ -255,11 +262,17 @@ class TestBoundedWalk:
         deep = tmp_path / "a" / "b" / "c"
         deep.mkdir(parents=True)
         (deep / "guard-binary").write_bytes(b"x")
-        assert walk_artifacts((tmp_path,), "guard", tmp_path, max_depth=2).artifacts == ()
-        assert len(walk_artifacts((tmp_path,), "guard", tmp_path, max_depth=3).artifacts) == 1
+        assert (
+            walk_artifacts((tmp_path,), "guard", tmp_path, max_depth=2).artifacts == ()
+        )
+        assert (
+            len(walk_artifacts((tmp_path,), "guard", tmp_path, max_depth=3).artifacts)
+            == 1
+        )
 
     def test_does_not_follow_a_directory_symlink_out_of_the_root(
-        self, tmp_path: Path,
+        self,
+        tmp_path: Path,
     ) -> None:
         outside = tmp_path / "outside"
         outside.mkdir()
@@ -278,18 +291,30 @@ class TestBoundedWalk:
         assert walk_artifacts((root,), "guard", root, max_depth=5).artifacts == ()
 
     def test_missing_root_is_skipped_not_fatal(self, tmp_path: Path) -> None:
-        assert walk_artifacts(
-            (tmp_path / "nope",), "guard", tmp_path, max_depth=3,
-        ).artifacts == ()
+        assert (
+            walk_artifacts(
+                (tmp_path / "nope",),
+                "guard",
+                tmp_path,
+                max_depth=3,
+            ).artifacts
+            == ()
+        )
 
     def test_result_cap_holds(self, tmp_path: Path) -> None:
         for i in range(10):
             (tmp_path / f"guard-{i}").write_bytes(b"x")
         found = walk_artifacts(
-            (tmp_path,), "guard", tmp_path, max_depth=1, max_results=4,
+            (tmp_path,),
+            "guard",
+            tmp_path,
+            max_depth=1,
+            max_results=4,
         )
         assert len(found.artifacts) == 4
-        assert found.capped, "a capped walk must say so, or an absence it did not observe reads as CLEARED"
+        assert found.capped, (
+            "a capped walk must say so, or an absence it did not observe reads as CLEARED"
+        )
 
 
 class TestTruncationIsNeverSilent:
@@ -314,20 +339,21 @@ class TestTruncationIsNeverSilent:
         assert fetched.text == "short"
 
     def test_a_cut_process_list_with_no_match_is_inconclusive(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         monkeypatch.setattr(
             "stormpulse.cli.investigate.deploy.run_evidence",
             lambda argv: "1 1 /usr/bin/something-else\n" * 500,
         )
         reports: list[Any] = []
-        _report_processes("guard", _probe(max_bytes=32), reports,
-                          frozenset(), 0)
+        _report_processes("guard", _probe(max_bytes=32), reports, frozenset(), 0)
         assert [r.verdict.name for r in reports] == ["INCONCLUSIVE"]
         assert reports[0].remedy
 
     def test_an_uncut_process_list_with_no_match_still_implicates(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         monkeypatch.setattr(
             "stormpulse.cli.investigate.deploy.run_evidence",
@@ -338,19 +364,20 @@ class TestTruncationIsNeverSilent:
         assert [r.verdict.name for r in reports] == ["IMPLICATED"]
 
     def test_a_sighting_survives_truncation(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         monkeypatch.setattr(
             "stormpulse.cli.investigate.deploy.run_evidence",
             lambda argv: "7 7 /home/storm/guard/guard --serve\n" + "x" * 4000,
         )
         reports: list[Any] = []
-        _report_processes("guard", _probe(max_bytes=64), reports,
-                          frozenset(), 0)
+        _report_processes("guard", _probe(max_bytes=64), reports, frozenset(), 0)
         assert [r.verdict.name for r in reports] == ["CLEARED"]
 
     def test_a_cut_listener_table_does_not_implicate_a_port(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         monkeypatch.setattr(
             "stormpulse.cli.investigate.deploy.run_evidence",
@@ -361,12 +388,17 @@ class TestTruncationIsNeverSilent:
         assert [r.verdict.name for r in reports] == ["INCONCLUSIVE"]
 
     def test_a_capped_walk_does_not_clear_the_outside_root(
-        self, tmp_path: Path,
+        self,
+        tmp_path: Path,
     ) -> None:
         for i in range(10):
             (tmp_path / f"guard-{i}").write_bytes(b"x")
         walk = walk_artifacts(
-            (tmp_path,), "guard", tmp_path, max_depth=1, max_results=4,
+            (tmp_path,),
+            "guard",
+            tmp_path,
+            max_depth=1,
+            max_results=4,
         )
         assert walk.capped
         # Everything found sits inside the expected root, so the naive read is
@@ -381,6 +413,7 @@ def _probe(
     max_bytes: int = 65_536,
 ):
     from stormpulse.config import DeployProbeConfig
+
     return DeployProbeConfig(
         subject="guard",
         units=("guard.service",),
@@ -412,12 +445,14 @@ class TestContributedSubjects:
 
     def test_a_contributed_subject_needs_no_node_table(self) -> None:
         from stormpulse.config import merge_deploy_probes
+
         probes = merge_deploy_probes({}, (self._sdk(),))
         assert set(probes) == {"storm-buckets-guard"}
         assert probes["storm-buckets-guard"].ports == (6188,)
 
     def test_the_node_narrows_one_field_and_keeps_the_rest(self) -> None:
         from stormpulse.config import merge_deploy_probes
+
         probes = merge_deploy_probes(
             {"storm-buckets-guard": {"search_roots": ["/home/storm"]}},
             (self._sdk(),),
@@ -437,20 +472,25 @@ class TestContributedSubjects:
         anyone moves validation earlier.
         """
         from stormpulse.config import merge_deploy_probes
+
         probes = merge_deploy_probes(
-            {"storm-buckets-guard": {"max_depth": 1}}, (self._sdk(),),
+            {"storm-buckets-guard": {"max_depth": 1}},
+            (self._sdk(),),
         )
         assert probes["storm-buckets-guard"].max_depth == 1
 
     def test_enabled_false_switches_a_contributed_subject_off(self) -> None:
         from stormpulse.config import merge_deploy_probes
+
         probes = merge_deploy_probes(
-            {"storm-buckets-guard": {"enabled": False}}, (self._sdk(),),
+            {"storm-buckets-guard": {"enabled": False}},
+            (self._sdk(),),
         )
         assert probes == {}, "the operator's brake must remove the subject"
 
     def test_a_node_only_subject_still_works_with_no_contribution(self) -> None:
         from stormpulse.config import merge_deploy_probes
+
         probes = merge_deploy_probes({"solo": dict(_GOOD)}, ())
         assert set(probes) == {"solo"}
 
@@ -458,6 +498,7 @@ class TestContributedSubjects:
         """One broken subject may not take the others down, matching the
         [[log_groups]] precedent the loader already follows."""
         from stormpulse.config import merge_deploy_probes
+
         probes = merge_deploy_probes(
             {"storm-buckets-guard": {"expected_root": "/somewhere/else"}},
             (self._sdk(),),
@@ -476,6 +517,7 @@ class TestContributionGate:
 
     def _integ(self, *, enabled: bool, raises: bool = False):
         from stormpulse.sdk import SdkDeploySubject
+
         subject = SdkDeploySubject(
             subject="guard",
             units=("guard.service",),
@@ -505,25 +547,32 @@ class TestContributionGate:
     def _cfg(self):
         class FakeConfig:
             integrations = {"fake": {"some": "value"}}
+
         return FakeConfig()
 
     def _patch(self, monkeypatch, integ):
         import stormpulse.integrations
+
         monkeypatch.setattr(
-            stormpulse.integrations, "registered_integrations", lambda: [integ],
+            stormpulse.integrations,
+            "registered_integrations",
+            lambda: [integ],
         )
 
     def test_an_enabled_integration_contributes(self, monkeypatch) -> None:
         from stormpulse.cli.investigate.deploy import contributed_subjects
+
         self._patch(monkeypatch, self._integ(enabled=True))
         assert len(contributed_subjects(self._cfg())) == 1
 
     def test_a_disabled_integration_contributes_nothing(self, monkeypatch) -> None:
         from stormpulse.cli.investigate.deploy import contributed_subjects
+
         self._patch(monkeypatch, self._integ(enabled=False))
         assert contributed_subjects(self._cfg()) == ()
 
     def test_a_raising_descriptor_is_skipped_not_fatal(self, monkeypatch) -> None:
         from stormpulse.cli.investigate.deploy import contributed_subjects
+
         self._patch(monkeypatch, self._integ(enabled=True, raises=True))
         assert contributed_subjects(self._cfg()) == ()

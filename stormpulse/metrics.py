@@ -99,7 +99,7 @@ def _collect_containers(compose_file: Path) -> list[ContainerInfo]:
 
 
 # Real filesystems only. psutil's default list drops "nodev" types, and ZFS
-# registers as nodev (montreal-1, 2026-10-21), so every mount is read and filtered here.
+# registers as nodev, so every mount is read and filtered here.
 DISK_FSTYPES = frozenset({"ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs"})
 
 

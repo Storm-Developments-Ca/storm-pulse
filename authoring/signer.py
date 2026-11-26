@@ -1,22 +1,8 @@
-"""Release-side integration package signer (CORE-007 authoring, P2-signer).
+"""Signs integration packages for the agent's public-key-only trust store.
 
-This module is **not** part of the on-box agent. It lives at the repo root,
-outside ``stormpulse/``, so no private-key handling ever ships in the agent wheel
-- the agent's trust store is public-key-only by contract, and this is the mirror
-image that produces the bytes it verifies.
-
-It single-sources P1's frozen format and reimplements none of it:
-
-- ``digest.scan_and_hash`` for the package digest (signature-excluded),
-- ``trust.signed_payload`` for the exact bytes an Ed25519 signature covers,
-- ``layout.canonical_json`` for the detached-signature file bytes,
-- ``manifest.parse_manifest`` to read the package's declared identity,
-- ``digest.copy_tree`` for a normalized output tree,
-- the ``DetachedSignatureV1`` model for the signature field names.
-
-A reimplementation would drift and produce signatures the agent rejects (F6);
-importing the frozen functions is what keeps the signer honest. Stdlib +
-``cryptography`` only, so no new CORE-001 runtime dependency.
+Digest, payload, manifest and signature bytes all come from the agent's own
+``stormpulse.integrations.external`` functions: a copy would drift and sign
+bytes the agent rejects. Stdlib and ``cryptography`` only (CORE-001).
 """
 
 from __future__ import annotations
@@ -38,17 +24,16 @@ from stormpulse.integrations.external.model import DetachedSignatureV1
 
 
 class SigningError(Exception):
-    """The package or key is not signable (bad manifest, key mismatch, or a tree
-    that is already signed)."""
+    """Bad manifest, key mismatch, or an already-signed tree."""
 
 
 def generate_private_key() -> Ed25519PrivateKey:
-    """A fresh Ed25519 signing key. Release-side only; never on a node."""
+    """A fresh Ed25519 signing key."""
     return Ed25519PrivateKey.generate()
 
 
 def load_private_key(pem: bytes) -> Ed25519PrivateKey:
-    """Load an Ed25519 private key from PEM (release environment key material)."""
+    """Load an Ed25519 private key from unencrypted PEM."""
     try:
         key = serialization.load_pem_private_key(pem, password=None)
     except ValueError as exc:
@@ -59,7 +44,7 @@ def load_private_key(pem: bytes) -> Ed25519PrivateKey:
 
 
 def private_pem(private_key: Ed25519PrivateKey) -> bytes:
-    """Serialize a private key to unencrypted PKCS8 PEM (release-side storage)."""
+    """Serialize a private key to unencrypted PKCS8 PEM."""
     return private_key.private_bytes(
         serialization.Encoding.PEM,
         serialization.PrivateFormat.PKCS8,
@@ -68,8 +53,7 @@ def private_pem(private_key: Ed25519PrivateKey) -> bytes:
 
 
 def public_pem(private_key: Ed25519PrivateKey) -> bytes:
-    """The public half as PEM - the material an operator approves with
-    ``stormpulse integration publisher add``, or that the enroll seed carries."""
+    """The public half as PEM, for ``stormpulse integration publisher add``."""
     return private_key.public_key().public_bytes(
         serialization.Encoding.PEM,
         serialization.PublicFormat.SubjectPublicKeyInfo,
@@ -77,8 +61,7 @@ def public_pem(private_key: Ed25519PrivateKey) -> bytes:
 
 
 def fingerprint_of(public_key: Ed25519PublicKey) -> str:
-    """The publisher fingerprint: ``sha256:`` + SHA-256 of the raw 32-byte key.
-    Identical derivation to the agent's trust store, so the two always agree."""
+    """``sha256:`` plus SHA-256 of the raw key, derived as the agent's trust store does."""
     raw = public_key.public_bytes(
         serialization.Encoding.Raw, serialization.PublicFormat.Raw
     )
@@ -86,9 +69,10 @@ def fingerprint_of(public_key: Ed25519PublicKey) -> str:
 
 
 def sign_tree(source: Path, private_key: Ed25519PrivateKey) -> DetachedSignatureV1:
-    """Digest ``source`` (signature-excluded), then sign its exact payload. The
-    manifest MUST declare the signing key's fingerprint - the operator approves a
-    key, so a package that claims a different signer is a mistake caught here."""
+    """Digest ``source`` and sign its payload.
+
+    Refuses a manifest naming another publisher: operators approve keys, not packages.
+    """
     scan = d.scan_and_hash(source)
     if scan.manifest_bytes is None:
         raise SigningError(f"no {d.MANIFEST_NAME} at the package root")
@@ -111,17 +95,14 @@ def sign_tree(source: Path, private_key: Ed25519PrivateKey) -> DetachedSignature
 
 
 def signature_bytes(signature: DetachedSignatureV1) -> bytes:
-    """The exact detached-signature file bytes, via P1's canonical JSON. The field
-    names come from the model, so the file cannot drift from what the agent parses."""
+    """The ``.sig`` file bytes, in the agent's canonical JSON and field names."""
     return layout.canonical_json(dataclasses.asdict(signature))
 
 
 def write_signed_package(
     source: Path, dest: Path, private_key: Ed25519PrivateKey
 ) -> Path:
-    """Produce a normalized copy of ``source`` at ``dest`` with a detached
-    ``stormpulse.integration.sig`` the P1 loader accepts. ``source`` must not
-    already carry a signature (sign an unsigned tree)."""
+    """Copy unsigned ``source`` to ``dest`` with a detached signature beside it."""
     if (source / d.SIGNATURE_NAME).exists():
         raise SigningError(
             f"{d.SIGNATURE_NAME} already present in source; sign an unsigned tree"

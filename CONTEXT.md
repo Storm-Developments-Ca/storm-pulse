@@ -1,6 +1,6 @@
 # Storm Pulse
 
-The server-management agent Storm runs on every box it operates: outbound-only,
+A server-management agent for every box in a fleet: outbound-only,
 mTLS + HMAC authenticated, with a whitelisted command surface. It manages Garage
 and the host's edge services on the operator's behalf.
 
@@ -19,11 +19,11 @@ command refuses UID 0.
 _Avoid_: user mode (there is no other mode to contrast it with)
 
 **Control plane**:
-Storm's server-side system (the web app) that maps Garage identifiers to customer
+The server-side system that maps Garage identifiers to
 accounts, runs the quota control loop, and dispatches HMAC-signed commands to the
 agent. The thing on the other end of the agent's wire. In ADRs, name it the
 control plane, not by repo.
-_Avoid_: the website (points at the private repo), the dashboard (that is only its
+_Avoid_: the website, the dashboard (that is only its
 UI surface, wrong for server-side control-loop work)
 
 **Operator**:
@@ -37,7 +37,7 @@ Whoever rules on this project's design: names the five characteristics, seals an
 ADR by commit, resolves a review. "Maintainer seal" and "maintainer-ruled" in an
 ADR mean that. One person today, a role by name so the docs read the same when it
 is not.
-_Avoid_: operator (the person running a node), owner, Storm.
+_Avoid_: operator (the person running a node), owner.
 
 **Kernel**:
 Everything in the agent that is not an Integration: Foundation, Framework, the Core
@@ -81,9 +81,9 @@ service (a systemd unit or a Garage service on the node), built-in.
 
 **Runner**:
 A Pulse box whose configured Integration is rclone and nothing else: it runs
-migration/backup jobs (source -> Storm) in isolation from the storage nodes, so a
+migration/backup jobs (source -> fleet storage) in isolation from the storage nodes, so a
 multi-hour pull cannot starve a storage node's own job slots. Same agent binary,
-different `[integration]` config. Customer file data transits the runner in
+different `[integration]` config. Tenant file data transits the runner in
 flight; it is never the resting place for that data.
 _Avoid_: migration server (implies a separate service; it is a Pulse agent),
 worker (overloaded; the JobManager already has "jobs").
@@ -212,7 +212,7 @@ nothing misleads the operator reading the config.
 
 **Protective defaults**:
 Any operator deploying Pulse gets the privacy-protective option by
-default, without Storm-specific context or extra configuration.
+default, without deployment-specific context or extra configuration.
 
 ## Reading the agent under load
 

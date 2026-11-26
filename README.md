@@ -4,12 +4,12 @@
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![Typed: mypy strict](https://img.shields.io/badge/mypy-strict-blue.svg)](https://mypy-lang.org/)
 
-The rootless fleet agent. It mostly observes, and drives rootless Docker. It connects outbound to the Storm dashboard over a mutual-TLS WebSocket, streams metrics, logs and events, and runs whitelisted commands against Docker, Garage and Caddy. It never runs as root: every `stormpulse` command refuses UID 0 before it parses an argument. It opens no listening ports.
+The rootless fleet agent. It mostly observes, and drives rootless Docker. It connects outbound to your control plane over a mutual-TLS WebSocket, streams metrics, logs and events, and runs whitelisted commands against Docker, Garage and Caddy. It never runs as root: every `stormpulse` command refuses UID 0 before it parses an argument. It opens no listening ports.
 
 ## How It Works
 
-1. Agent connects **outbound** to the dedicated Pulse transport at
-   `wss://pulse.stormdevelopments.ca/ws/pulse/`. Caddy requires and verifies
+1. Agent connects **outbound** to the control plane's dedicated Pulse
+   transport, e.g. `wss://pulse.example.com/ws/pulse/`. Caddy requires and verifies
    the agent's client certificate before proxying the WebSocket to Django.
 2. Sends a `register` message (including its available commands list), then pushes metrics every 15s (CPU, memory, disk, load, containers).
 3. Dashboard sends HMAC-signed commands. Agent verifies signature, nonce, and expiry before executing.
@@ -134,16 +134,16 @@ pip install storm-pulse-agent
 
 For full setup instructions (operator user, permissions, systemd, firewall), see the [Setup Guide](https://git.stormdevelopments.ca/official-public/storm-pulse/wiki/Setup-Guide).
 
-Storm Developments uses two deliberately separate endpoints:
+A control plane exposes two deliberately separate endpoints:
 
 | Purpose | Endpoint | Client certificate |
 |---------|----------|--------------------|
-| One-time enrollment | `https://stormdevelopments.ca/api/enroll/` | Not required; the new agent does not have one yet |
-| Agent WebSocket | `wss://pulse.stormdevelopments.ca/ws/pulse/` | Required and verified by Caddy |
+| One-time enrollment | `https://example.com/api/enroll/` | Not required; the new agent does not have one yet |
+| Agent WebSocket | `wss://pulse.example.com/ws/pulse/` | Required and verified by Caddy |
 
 Current dashboards return the dedicated WebSocket URL with the enrollment
 credentials, and `stormpulse init` uses it as the prompt default. Verify that
-the prompt shows `pulse.stormdevelopments.ca`; agents talking to an older
+the prompt shows your dedicated Pulse host; agents talking to an older
 dashboard retain the historical same-host derivation as a compatibility
 fallback.
 
@@ -193,7 +193,7 @@ Run `stormpulse init` to generate a config interactively - see the [Setup Guide]
 | `agent` | `id` | Unique identifier for this server |
 | `agent` | `pulse_token` | UUID from the Server record in the dashboard |
 | `agent` | `disabled_commands` | List of command names to remove from the registry (optional) |
-| `dashboard` | `url` | Agent WebSocket URL. Storm Developments installs use `wss://pulse.stormdevelopments.ca/ws/pulse/`. |
+| `dashboard` | `url` | Agent WebSocket URL, e.g. `wss://pulse.example.com/ws/pulse/`. |
 | `project` | `project_dir` | Absolute path to the deployed project |
 | `project` | `compose_file` | Absolute path to docker-compose.yml |
 | `project` | `env_file` | Absolute path to `.env` file (optional, passed as `--env-file` to docker compose) |

@@ -1,4 +1,5 @@
 """Tests for the quota write: the admin-API client + the handler."""
+
 from __future__ import annotations
 
 import json
@@ -7,11 +8,10 @@ from typing import Any
 import pytest
 
 from stormpulse.garage import admin_api
-from stormpulse.garage.jobs import set_quota
 from stormpulse.garage.jobs.set_quota import make_set_quota_handler, run_set_quota
 
 _ADMIN = {"admin_url": "http://127.0.0.1:3903", "admin_token": "tok"}
-_PREFIX = "8742c023e7e97dc8"  # Storm's 16-char garage_bucket_id
+_PREFIX = "8742c023e7e97dc8"  # the control plane's 16-char garage_bucket_id
 _FULL_ID = _PREFIX + "efbd1b9371e8148cea3ad02f12dc5bd75dc91c92e0faaa56"  # 64 chars
 
 
@@ -20,7 +20,11 @@ class _ProgressRecorder:
         self.events: list[tuple[str, int, int | None, str]] = []
 
     async def __call__(
-        self, stage: str, current: int, total: int | None, message: str,
+        self,
+        stage: str,
+        current: int,
+        total: int | None,
+        message: str,
         *,
         transfer: object | None = None,
         bytes_freed: object | None = None,
@@ -59,7 +63,9 @@ def _install_fake_admin(
             body: bytes | None = None,
             headers: dict[str, str] | None = None,
         ) -> None:
-            requests.append({"method": method, "path": path, "body": body, "headers": headers})
+            requests.append(
+                {"method": method, "path": path, "body": body, "headers": headers}
+            )
             self._path = path
 
         def getresponse(self) -> _Resp:
@@ -79,7 +85,9 @@ def _install_fake_admin(
 # ---------------------------------------------------------------------------
 
 
-def test_resolves_prefix_then_updates_with_full_id(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_resolves_prefix_then_updates_with_full_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     requests = _install_fake_admin(monkeypatch)
     ok, err = admin_api.set_bucket_quota(
         admin_url="http://127.0.0.1:3903",
@@ -144,7 +152,9 @@ def test_errors_on_update_non_2xx(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_handler_none_when_admin_not_configured() -> None:
     handler = make_set_quota_handler(
-        {"bucket_id": "a" * 16, "max_size": "1000"}, admin_url="", admin_token="",
+        {"bucket_id": "a" * 16, "max_size": "1000"},
+        admin_url="",
+        admin_token="",
     )
     assert handler is None
 
@@ -155,15 +165,23 @@ def test_handler_none_when_missing_params() -> None:
 
 
 def test_handler_none_when_max_size_not_int() -> None:
-    assert make_set_quota_handler(
-        {"bucket_id": "a" * 16, "max_size": "lots"}, **_ADMIN,
-    ) is None
+    assert (
+        make_set_quota_handler(
+            {"bucket_id": "a" * 16, "max_size": "lots"},
+            **_ADMIN,
+        )
+        is None
+    )
 
 
 def test_handler_built_when_valid() -> None:
-    assert make_set_quota_handler(
-        {"bucket_id": "a" * 16, "max_size": "1000"}, **_ADMIN,
-    ) is not None
+    assert (
+        make_set_quota_handler(
+            {"bucket_id": "a" * 16, "max_size": "1000"},
+            **_ADMIN,
+        )
+        is not None
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -176,7 +194,11 @@ async def test_run_set_quota_success(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[str, str, str, int]] = []
 
     def fake(
-        *, admin_url: str, admin_token: str, bucket_id: str, max_size_bytes: int,
+        *,
+        admin_url: str,
+        admin_token: str,
+        bucket_id: str,
+        max_size_bytes: int,
     ) -> tuple[bool, str]:
         calls.append((admin_url, admin_token, bucket_id, max_size_bytes))
         return True, ""

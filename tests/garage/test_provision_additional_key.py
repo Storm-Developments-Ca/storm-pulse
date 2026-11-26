@@ -1,15 +1,8 @@
-"""Tests for stormpulse.garage.jobs.provision_additional_key.
+"""Tests for stormpulse.garage.jobs.provision_additional_key (ADR garage/001).
 
-Adds a new tiered key (rw or ro) to an existing bucket. Three admin-API steps
-with atomic rollback; the bucket itself is never touched by rollback.
-
-  1. CreateKey
-  2. AllowBucketKey  (rw -> read+write, ro -> read)
-  3. AddBucketAlias  (local variant)
-
-All Garage interaction is the admin HTTP API (ADR garage/001). As in
-``test_state``, we patch the ``admin_api`` functions and assert on the recorded
-calls and the injected-failure handling, never the CLI.
+CreateKey, AllowBucketKey (rw -> read+write, ro -> read), AddBucketAlias
+(local), with atomic rollback that never touches the bucket. Patches
+``admin_api`` and asserts on recorded calls and injected failures.
 """
 
 from __future__ import annotations
@@ -26,7 +19,7 @@ from stormpulse.garage.jobs.provision_additional_key import (
     run_provision_additional_key,
 )
 
-_BUCKET_ID = "f1dc32249aa1d80a"  # Storm's 16-char garage_bucket_id
+_BUCKET_ID = "f1dc32249aa1d80a"  # the control plane's 16-char garage_bucket_id
 
 
 def _make_config() -> GarageConfig:
@@ -46,7 +39,11 @@ class _ProgressRecorder:
         self.events: list[tuple[str, int, int | None, str]] = []
 
     async def __call__(
-        self, stage: str, current: int, total: int | None, message: str,
+        self,
+        stage: str,
+        current: int,
+        total: int | None,
+        message: str,
         *,
         transfer: object | None = None,
         bytes_freed: object | None = None,
@@ -67,7 +64,11 @@ class _FakeAdmin:
         self._n = 0
 
     def create_key(
-        self, *, admin_url: str, admin_token: str, name: str,
+        self,
+        *,
+        admin_url: str,
+        admin_token: str,
+        name: str,
     ) -> tuple[dict[str, Any] | None, str]:
         self.calls.append(("create_key", {"name": name}))
         if "create_key" in self.fail:
@@ -77,49 +78,88 @@ class _FakeAdmin:
         return {"accessKeyId": kid, "secretAccessKey": "s" * 40, "name": name}, ""
 
     def allow_bucket_key(
-        self, *, admin_url: str, admin_token: str, bucket_ref: str,
-        access_key_id: str, read: bool, write: bool, owner: bool = False,
+        self,
+        *,
+        admin_url: str,
+        admin_token: str,
+        bucket_ref: str,
+        access_key_id: str,
+        read: bool,
+        write: bool,
+        owner: bool = False,
     ) -> tuple[bool, str]:
         self.calls.append(
-            ("allow_bucket_key", {
-                "bucket_ref": bucket_ref, "access_key_id": access_key_id,
-                "read": read, "write": write, "owner": owner,
-            })
+            (
+                "allow_bucket_key",
+                {
+                    "bucket_ref": bucket_ref,
+                    "access_key_id": access_key_id,
+                    "read": read,
+                    "write": write,
+                    "owner": owner,
+                },
+            )
         )
         if "allow_bucket_key" in self.fail:
             return False, self.fail["allow_bucket_key"]
         return True, ""
 
     def deny_bucket_key(
-        self, *, admin_url: str, admin_token: str, bucket_ref: str,
-        access_key_id: str, read: bool, write: bool, owner: bool = False,
+        self,
+        *,
+        admin_url: str,
+        admin_token: str,
+        bucket_ref: str,
+        access_key_id: str,
+        read: bool,
+        write: bool,
+        owner: bool = False,
     ) -> tuple[bool, str]:
         self.calls.append(
-            ("deny_bucket_key", {
-                "bucket_ref": bucket_ref, "access_key_id": access_key_id,
-                "read": read, "write": write, "owner": owner,
-            })
+            (
+                "deny_bucket_key",
+                {
+                    "bucket_ref": bucket_ref,
+                    "access_key_id": access_key_id,
+                    "read": read,
+                    "write": write,
+                    "owner": owner,
+                },
+            )
         )
         if "deny_bucket_key" in self.fail:
             return False, self.fail["deny_bucket_key"]
         return True, ""
 
     def add_bucket_alias_local(
-        self, *, admin_url: str, admin_token: str, bucket_ref: str,
-        access_key_id: str, local_alias: str,
+        self,
+        *,
+        admin_url: str,
+        admin_token: str,
+        bucket_ref: str,
+        access_key_id: str,
+        local_alias: str,
     ) -> tuple[bool, str]:
         self.calls.append(
-            ("add_bucket_alias_local", {
-                "bucket_ref": bucket_ref, "access_key_id": access_key_id,
-                "local_alias": local_alias,
-            })
+            (
+                "add_bucket_alias_local",
+                {
+                    "bucket_ref": bucket_ref,
+                    "access_key_id": access_key_id,
+                    "local_alias": local_alias,
+                },
+            )
         )
         if "add_bucket_alias_local" in self.fail:
             return False, self.fail["add_bucket_alias_local"]
         return True, ""
 
     def delete_key(
-        self, *, admin_url: str, admin_token: str, access_key_id: str,
+        self,
+        *,
+        admin_url: str,
+        admin_token: str,
+        access_key_id: str,
     ) -> tuple[bool, str]:
         self.calls.append(("delete_key", {"access_key_id": access_key_id}))
         if "delete_key" in self.fail:
@@ -133,8 +173,11 @@ class _FakeAdmin:
 def _install(monkeypatch: pytest.MonkeyPatch) -> _FakeAdmin:
     fake = _FakeAdmin()
     for name in (
-        "create_key", "allow_bucket_key", "deny_bucket_key",
-        "add_bucket_alias_local", "delete_key",
+        "create_key",
+        "allow_bucket_key",
+        "deny_bucket_key",
+        "add_bucket_alias_local",
+        "delete_key",
     ):
         monkeypatch.setattr(
             f"stormpulse.garage.jobs.provision_additional_key.admin_api.{name}",
@@ -186,11 +229,16 @@ async def test_happy_path_rw_tier(monkeypatch: pytest.MonkeyPatch) -> None:
     assert fake.ops() == ["create_key", "allow_bucket_key", "add_bucket_alias_local"]
     assert fake.calls[0][1] == {"name": "new-rw-key"}
     assert fake.calls[1][1] == {
-        "bucket_ref": _BUCKET_ID, "access_key_id": new_key_id,
-        "read": True, "write": True, "owner": False,
+        "bucket_ref": _BUCKET_ID,
+        "access_key_id": new_key_id,
+        "read": True,
+        "write": True,
+        "owner": False,
     }
     assert fake.calls[2][1] == {
-        "bucket_ref": _BUCKET_ID, "access_key_id": new_key_id, "local_alias": "media",
+        "bucket_ref": _BUCKET_ID,
+        "access_key_id": new_key_id,
+        "local_alias": "media",
     }
 
 
@@ -282,8 +330,11 @@ async def test_step3_alias_attach_failure_revokes_and_deletes_key(
     assert outcome.extras["step_failed"] == "new_key_alias_attach"
     assert outcome.extras["rollback_status"] == "complete"
     assert fake.ops() == [
-        "create_key", "allow_bucket_key", "add_bucket_alias_local",
-        "deny_bucket_key", "delete_key",
+        "create_key",
+        "allow_bucket_key",
+        "add_bucket_alias_local",
+        "deny_bucket_key",
+        "delete_key",
     ]
     # rw tier denies read+write.
     deny = fake.calls[3][1]
