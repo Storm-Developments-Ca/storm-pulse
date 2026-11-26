@@ -28,7 +28,7 @@ dev = [
     "import-linter>=2.0",
     "ruff==0.17.0",
     "pre-commit>=4.0",
-    "skylos==4.35.0",
+    "skylos==5.8.0",
     # Floors past their advisories (SCA, 2026-10-21; virtualenv again 2026-10-24):
     # dev-only, pulled in by requests/httpx and pre-commit, never shipped to a node.
     "certifi>=2026.11.20",
@@ -119,6 +119,9 @@ stormpulse = ["py.typed"]
 #   declared wire shapes (message shapes CORE-011 d3, result shapes d9); a shared
 #   base would reorder the fields the artifact pins, and no inline waiver reaches it.
 ignore = ["SKY-D215", "SKY-D324", "SKY-D325", "SKY-D223", "SKY-L009", "SKY-C401"]
+# wire-contract.json is a generated artifact whose HMAC vectors carry a published
+# test secret (bytes 00..1f); JSON holds no inline waiver, so the file is skipped.
+exclude = ["wire-contract.json"]
 
 [tool.skylos.gate]
 # Zero-tolerance security gate: the tree is clean, keep it clean.

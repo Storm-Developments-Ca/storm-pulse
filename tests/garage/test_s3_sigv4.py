@@ -198,4 +198,4 @@ def test_derive_signing_key_matches_manual_chain() -> None:
     expected_final = hmac.new(expected_step3, b"aws4_request", hashlib.sha256).digest()
 
     actual = _derive_signing_key(secret, date_stamp, region, service)
-    assert actual == expected_final
+    assert actual == expected_final  # skylos: ignore[SKY-D253] not a verifier

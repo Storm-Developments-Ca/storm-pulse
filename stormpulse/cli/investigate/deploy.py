@@ -242,7 +242,7 @@ def walk_artifacts(
     for root in roots:
         if not root.is_dir():
             continue
-        for path, depth in _walk_bounded(root, max_depth):
+        for path, _depth in _walk_bounded(root, max_depth):
             if len(out) >= max_results:
                 return Walk(artifacts=tuple(out), capped=True)
             if needle not in path.name:
