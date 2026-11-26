@@ -39,7 +39,11 @@ class _ProgressRecorder:
         self.events: list[tuple[str, int, int | None, str]] = []
 
     async def __call__(
-        self, stage: str, current: int, total: int | None, message: str,
+        self,
+        stage: str,
+        current: int,
+        total: int | None,
+        message: str,
         *,
         transfer: object | None = None,
         bytes_freed: object | None = None,
@@ -62,7 +66,11 @@ class _FakeAdmin:
         self.no_id: bool = False
 
     def create_key(
-        self, *, admin_url: str, admin_token: str, name: str,
+        self,
+        *,
+        admin_url: str,
+        admin_token: str,
+        name: str,
         allow_create_bucket: bool = False,
     ) -> tuple[dict[str, Any] | None, str]:
         self.calls.append({"name": name, "allow_create_bucket": allow_create_bucket})
@@ -169,7 +177,8 @@ async def test_handler_factory_fails_closed_without_create_param(
     # is the regression for "a Read-Only key could create a bucket".
     fake = _install(monkeypatch)
     handler = make_provision_account_key_handler(
-        _make_config(), params={"new_key_name": "skew-key"},
+        _make_config(),
+        params={"new_key_name": "skew-key"},
     )
     assert handler is not None
 
@@ -242,7 +251,8 @@ def test_handler_factory_returns_none_on_missing_name() -> None:
 
 def test_handler_factory_returns_handler_when_complete() -> None:
     handler = make_provision_account_key_handler(
-        _make_config(), params={"new_key_name": "acct-key"},
+        _make_config(),
+        params={"new_key_name": "acct-key"},
     )
     assert handler is not None
     assert callable(handler)

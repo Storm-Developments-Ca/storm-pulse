@@ -3,15 +3,21 @@
 # Bypass sparingly: `git commit --no-verify`.
 
 repos:
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.15.15
-    hooks:
-      - id: ruff
-        args: [--fix]
-      - id: ruff-format
-
   - repo: local
     hooks:
+      # The venv's pinned ruff, so the hook formats exactly what `make format` checks.
+      - id: ruff
+        name: ruff lint (fix)
+        entry: .venv/bin/ruff check --fix
+        language: system
+        types: [python]
+
+      - id: ruff-format
+        name: ruff format
+        entry: .venv/bin/ruff format
+        language: system
+        types: [python]
+
       - id: comment-blocks
         name: comment and docstring lengths (staged)
         entry: python3 scripts/comment_blocks.py --staged

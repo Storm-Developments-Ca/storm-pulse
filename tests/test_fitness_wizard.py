@@ -14,7 +14,9 @@ def test_clean_tree_has_no_violations() -> None:
     assert fn8.check_wizard_sdk() == []
 
 
-def test_sdk_impurity_is_caught(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_sdk_impurity_is_caught(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     sdk_dir = tmp_path / "sdk"
     sdk_dir.mkdir()
     (sdk_dir / "bad.py").write_text(
@@ -28,7 +30,9 @@ def test_sdk_impurity_is_caught(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     assert any("host primitive" in v for v in violations)
 
 
-def test_wizard_feature_import_is_caught(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_wizard_feature_import_is_caught(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     wiz_dir = tmp_path / "wizard"
     wiz_dir.mkdir()
     (wiz_dir / "bad.py").write_text(

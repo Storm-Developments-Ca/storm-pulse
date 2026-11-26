@@ -8,7 +8,7 @@ from pathlib import Path
 
 from stormpulse.sdk.investigate import CaseFile, SuspectReport, Verdict, Window
 
-from ._journal import ShippedBatch, fetch_agent_journal, run_evidence, parse_shipped
+from ._journal import ShippedBatch, fetch_agent_journal, parse_shipped, run_evidence
 
 
 def judge_group_health(  # skylos: ignore[SKY-C304,SKY-L028] one return per verdict outcome - CORE-005 fetch/judge contract
@@ -40,16 +40,16 @@ def judge_group_health(  # skylos: ignore[SKY-C304,SKY-L028] one return per verd
             suspect=suspect,
             verdict=Verdict.CLEARED,
             evidence=f"{len(batches)} batches, {shipped} lines shipped, "
-                     f"{dropped} dropped.",
+            f"{dropped} dropped.",
         )
     if raw_sample is None:
         return SuspectReport(
             suspect=suspect,
             verdict=Verdict.INCONCLUSIVE,
             evidence=f"All {dropped} lines dropped, and the raw source "
-                     "could not be sampled.",
+            "could not be sampled.",
             remedy="docker logs --timestamps --tail 10 <container>  "
-                   "(compare against the group's parser)",
+            "(compare against the group's parser)",
         )
     parsed = sum(1 for line in raw_sample if parse(line) is not None)
     if parsed == 0 and raw_sample:
@@ -58,17 +58,17 @@ def judge_group_health(  # skylos: ignore[SKY-C304,SKY-L028] one return per verd
             suspect=suspect,
             verdict=Verdict.IMPLICATED,
             evidence=f"0/{len(raw_sample)} raw source lines parse under "
-                     f"{parser_name!r}; sample: {sample}",
+            f"{parser_name!r}; sample: {sample}",
             detail="Either the source's format drifted, or every current "
-                   "line is noise the parser suppresses by design. If the "
-                   "sample looks like traffic you expected to ship, it is "
-                   "format drift.",
+            "line is noise the parser suppresses by design. If the "
+            "sample looks like traffic you expected to ship, it is "
+            "format drift.",
         )
     return SuspectReport(
         suspect=suspect,
         verdict=Verdict.CLEARED,
         evidence=f"{parsed}/{len(raw_sample)} raw lines parse; current "
-                 "drops are suppressed-by-design noise, not format drift.",
+        "drops are suppressed-by-design noise, not format drift.",
     )
 
 
@@ -76,11 +76,16 @@ def _fetch_raw_sample(group: object) -> list[str] | None:
     """Last few raw lines from a group's source (docker or file)."""
     source_type = getattr(group, "source_type", "")
     if source_type == "docker":
-        out = run_evidence([
-            getattr(group, "docker_binary", "/usr/bin/docker"),
-            "logs", "--timestamps", "--tail", "10",
-            getattr(group, "container_name", ""),
-        ])
+        out = run_evidence(
+            [
+                getattr(group, "docker_binary", "/usr/bin/docker"),
+                "logs",
+                "--timestamps",
+                "--tail",
+                "10",
+                getattr(group, "container_name", ""),
+            ]
+        )
         return out.splitlines() if out else None
     try:
         text = Path(getattr(group, "source_path")).read_text(errors="replace")
@@ -89,7 +94,9 @@ def _fetch_raw_sample(group: object) -> list[str] | None:
     return text.splitlines()[-10:] or None
 
 
-def run_logs_pipeline(args: argparse.Namespace, window: Window) -> CaseFile:  # skylos: ignore[SKY-Q301] branch-per-verdict is the CORE-005 case-script contract
+def run_logs_pipeline(  # skylos: ignore[SKY-Q301,SKY-C304] branch-per-verdict is the CORE-005 case-script contract
+    args: argparse.Namespace, window: Window
+) -> CaseFile:
     from stormpulse.config import ConfigError, load_config
     from stormpulse.logging.parsers import PARSERS
 
@@ -101,12 +108,14 @@ def run_logs_pipeline(args: argparse.Namespace, window: Window) -> CaseFile:  # 
     try:
         config = load_config(Path(args.config))
     except ConfigError as exc:
-        reports.append(SuspectReport(
-            suspect="agent config",
-            verdict=Verdict.INCONCLUSIVE,
-            evidence=f"config unreadable: {exc}",
-            remedy=f"stormpulse config check {args.config}",
-        ))
+        reports.append(
+            SuspectReport(
+                suspect="agent config",
+                verdict=Verdict.INCONCLUSIVE,
+                evidence=f"config unreadable: {exc}",
+                remedy=f"stormpulse config check {args.config}",
+            )
+        )
         return make_case("logs-pipeline", window, reports, [], [])
 
     entries = fetch_agent_journal(window)
@@ -118,13 +127,21 @@ def run_logs_pipeline(args: argparse.Namespace, window: Window) -> CaseFile:  # 
         all_drop = group_batches and sum(b.lines for b in group_batches) == 0
         raw_sample = _fetch_raw_sample(group) if all_drop else None
         parse = PARSERS.get(group.parser, lambda _line: None)
-        reports.append(judge_group_health(
-            group.name, group.parser, group_batches, raw_sample, parse,
-        ))
+        reports.append(
+            judge_group_health(
+                group.name,
+                group.parser,
+                group_batches,
+                raw_sample,
+                parse,
+            )
+        )
     if not reports:
-        reports.append(SuspectReport(
-            suspect="log groups",
-            verdict=Verdict.CLEARED,
-            evidence="No enabled log groups in config.",
-        ))
+        reports.append(
+            SuspectReport(
+                suspect="log groups",
+                verdict=Verdict.CLEARED,
+                evidence="No enabled log groups in config.",
+            )
+        )
     return make_case("logs-pipeline", window, reports, [], [])

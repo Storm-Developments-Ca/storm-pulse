@@ -20,7 +20,9 @@ from stormpulse.integrations.external import layout, trust
 # the digest.
 _GOLDEN_MANIFEST = b'schema_version = 1\n[integration]\nid = "obs"\n'
 _GOLDEN_HANDLER = b"print('hi')\n"
-_DIGEST_GOLDEN = "sha256:8817db0e8b2a153cfb920e6136f49323440f68b3ebc67ed41901fb517ee0dc93"
+_DIGEST_GOLDEN = (
+    "sha256:8817db0e8b2a153cfb920e6136f49323440f68b3ebc67ed41901fb517ee0dc93"
+)
 
 
 def test_package_digest_golden_vector(tmp_path: Path) -> None:
@@ -28,7 +30,9 @@ def test_package_digest_golden_vector(tmp_path: Path) -> None:
     (pkg / "sub").mkdir(parents=True)
     (pkg / d.MANIFEST_NAME).write_bytes(_GOLDEN_MANIFEST)
     (pkg / "sub" / "handler.py").write_bytes(_GOLDEN_HANDLER)
-    (pkg / d.SIGNATURE_NAME).write_bytes(b"any-signature-bytes")  # excluded from the digest
+    (pkg / d.SIGNATURE_NAME).write_bytes(
+        b"any-signature-bytes"
+    )  # excluded from the digest
     assert d.scan_and_hash(pkg).package_digest == _DIGEST_GOLDEN
 
 

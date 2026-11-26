@@ -19,7 +19,9 @@ def _answers() -> dict[str, Answer]:
 
 
 def _context(cfg: Path) -> InitContext:
-    return InitContext(mode="user", config_path=str(cfg), discovered={"binary_path": _BINARY})
+    return InitContext(
+        mode="user", config_path=str(cfg), discovered={"binary_path": _BINARY}
+    )
 
 
 def test_wizard_plan_shape() -> None:
@@ -33,7 +35,9 @@ def test_wizard_plan_shape() -> None:
 
 def test_inspect_refuses_relative_path() -> None:
     ctx = _context(Path("/tmp/x"))
-    answers = answers_from([Answer("binary_path", "rclone"), Answer("as_runner", "yes")])
+    answers = answers_from(
+        [Answer("binary_path", "rclone"), Answer("as_runner", "yes")]
+    )
     findings = RCLONE_WIZARD.inspect(answers, ctx)
     assert any(f.severity is Severity.REFUSAL for f in findings)
 

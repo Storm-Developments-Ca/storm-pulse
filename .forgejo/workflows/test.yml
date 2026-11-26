@@ -104,6 +104,9 @@ jobs:
       - name: Type check
         run: make VENV= mypy
 
+      - name: Lint and format
+        run: make VENV= format
+
   # CORE-001 fitness suite, its own signal: red means an architectural or
   # security invariant was crossed, not a behavioural test failure.
   fitness:

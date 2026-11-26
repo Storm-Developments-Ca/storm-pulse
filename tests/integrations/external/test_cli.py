@@ -97,7 +97,9 @@ def test_every_integration_subcommand_carries_config(argv: list[str]) -> None:
     assert getattr(args, "config", None) is not None
 
 
-def test_cli_inspect_valid_is_exit_0(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_inspect_valid_is_exit_0(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     private, fingerprint = keypair()
     state = state_dir(tmp_path)
     approve(state, tmp_path, private)
@@ -110,7 +112,9 @@ def test_cli_inspect_valid_is_exit_0(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert payload["result"]["trust_status"] == "trusted"
 
 
-def test_cli_install_valid_is_exit_0(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_install_valid_is_exit_0(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     private, fingerprint = keypair()
     state = state_dir(tmp_path)
     approve(state, tmp_path, private)
@@ -119,7 +123,9 @@ def test_cli_install_valid_is_exit_0(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert _run(_args(integration_command="install", source=str(src)), state) == 0
 
 
-def test_cli_install_unknown_publisher_is_exit_4(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_install_unknown_publisher_is_exit_4(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     private, fingerprint = keypair()
     state = state_dir(tmp_path)  # publisher not approved
     src = tmp_path / "src"
@@ -131,7 +137,10 @@ def test_cli_install_unknown_publisher_is_exit_4(tmp_path: Path, capsys: pytest.
 
 
 def test_cli_install_bad_structure_is_exit_3(tmp_path: Path) -> None:
-    code = _run(_args(integration_command="install", source=str(tmp_path / "nope")), state_dir(tmp_path))
+    code = _run(
+        _args(integration_command="install", source=str(tmp_path / "nope")),
+        state_dir(tmp_path),
+    )
     assert code == 3
 
 
@@ -148,10 +157,14 @@ def test_cli_doctor_error_is_exit_5(tmp_path: Path) -> None:
     assert _run(_args(integration_command="doctor"), state) == 5
 
 
-def test_cli_publisher_add_wrong_hostname_is_exit_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_publisher_add_wrong_hostname_is_exit_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     private, _fingerprint = keypair()
     state = state_dir(tmp_path)
-    raw = private.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    raw = private.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    )
     key_file = tmp_path / "key.raw"
     key_file.write_bytes(raw)
     code = _run(
@@ -173,7 +186,9 @@ def test_cli_publisher_add_wrong_hostname_is_exit_2(tmp_path: Path, capsys: pyte
 def test_cli_publisher_add_correct_hostname_works(tmp_path: Path) -> None:
     private, _fingerprint = keypair()
     state = state_dir(tmp_path)
-    raw = private.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    raw = private.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    )
     key_file = tmp_path / "key.raw"
     key_file.write_bytes(raw)
     code = _run(
@@ -190,7 +205,9 @@ def test_cli_publisher_add_correct_hostname_works(tmp_path: Path) -> None:
     assert len(trust.list_publishers(state)) == 1
 
 
-def test_cli_failure_json_never_leaks_absolute_source_path(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_failure_json_never_leaks_absolute_source_path(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     src = tmp_path / "deep" / "secret_source_dir"  # does not exist -> F1
     _run(_args(integration_command="install", source=str(src)), state_dir(tmp_path))
     out = capsys.readouterr().out

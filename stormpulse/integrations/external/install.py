@@ -27,23 +27,31 @@ from stormpulse.integrations.external.model import (
 
 
 def install_package(source: Path, config: Config) -> InstallReceiptV1:
-    return commit_install(source, state_dir=config.storage.db_path.parent, agent_id=config.agent.id)
+    return commit_install(
+        source, state_dir=config.storage.db_path.parent, agent_id=config.agent.id
+    )
 
 
 def commit_install(source: Path, *, state_dir: Path, agent_id: str) -> InstallReceiptV1:
     with layout.state_lock(state_dir):
-        staging = Path(tempfile.mkdtemp(dir=layout.tmp_dir(state_dir), prefix="install-"))
+        staging = Path(
+            tempfile.mkdtemp(dir=layout.tmp_dir(state_dir), prefix="install-")
+        )
         package_tmp = staging / "pkg"
         try:
             digest.copy_tree(source, package_tmp)
-            scan = digest.scan_and_hash(package_tmp)  # the destination is the sole authority
+            scan = digest.scan_and_hash(
+                package_tmp
+            )  # the destination is the sole authority
             if scan.manifest_bytes is None:
                 raise PackageError(FailureCode.F4, "package has no manifest")
             if scan.signature_bytes is None:
                 raise PackageError(FailureCode.F4, "package has no signature")
             parsed = manifest.parse_manifest(scan.manifest_bytes)
             signature = manifest.parse_signature(scan.signature_bytes)
-            manifest_digest = "sha256:" + hashlib.sha256(scan.manifest_bytes).hexdigest()
+            manifest_digest = (
+                "sha256:" + hashlib.sha256(scan.manifest_bytes).hexdigest()
+            )
             _authorize(state_dir, parsed, signature, scan.package_digest)
 
             hex_part = scan.package_digest.split(":", 1)[1]
@@ -84,7 +92,9 @@ def _authorize(
     package_digest: str,
 ) -> None:
     if signature.publisher_fingerprint != parsed.publisher_fingerprint:
-        raise PackageError(FailureCode.F6, "signature and manifest name different publishers")
+        raise PackageError(
+            FailureCode.F6, "signature and manifest name different publishers"
+        )
     record = trust.lookup(state_dir, parsed.publisher_fingerprint)
     if record is None:
         raise PackageError(FailureCode.F7, "publisher is not approved")

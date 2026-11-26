@@ -46,7 +46,9 @@ class FakeStreaming:
         return (self.code, self.tail)
 
 
-async def _run(fake: FakeStreaming, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, ProgressRecorder]:
+async def _run(
+    fake: FakeStreaming, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Any, ProgressRecorder]:
     monkeypatch.setattr(migrate, "run_rclone_streaming", fake)
     progress = ProgressRecorder()
     outcome = await migrate.run_migrate(
@@ -91,7 +93,11 @@ async def test_running_progress_carries_structured_transfer_stats(
     fake = FakeStreaming([_STATS], code=0, tail="")
     _, progress = await _run(fake, monkeypatch)
 
-    running = [t for (stage, *_), t in zip(progress.events, progress.transfers) if stage == "running"]
+    running = [
+        t
+        for (stage, *_), t in zip(progress.events, progress.transfers)
+        if stage == "running"
+    ]
     assert len(running) == 1
     transfer = running[0]
     assert transfer is not None
@@ -108,7 +114,8 @@ async def test_the_starting_frame_has_no_transfer_stats_yet(
     fake = FakeStreaming([_STATS], code=0, tail="")
     _, progress = await _run(fake, monkeypatch)
     starting = next(
-        t for (stage, *_), t in zip(progress.events, progress.transfers)
+        t
+        for (stage, *_), t in zip(progress.events, progress.transfers)
         if stage == "starting"
     )
     assert starting is None

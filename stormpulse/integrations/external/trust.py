@@ -45,12 +45,14 @@ def add_publisher(state_dir: Path, key_file: Path, label: str) -> PublisherRecor
         if existing is not None:
             if existing.revoked_at is not None:
                 raise PackageError(
-                    FailureCode.F7, "publisher is revoked; approve a new key instead of re-adding"
+                    FailureCode.F7,
+                    "publisher is revoked; approve a new key instead of re-adding",
                 )
             if existing.public_key_b64 == public_key_b64 and existing.label == label:
                 return existing
             raise PackageError(
-                FailureCode.F9, "a publisher with this fingerprint is already approved with different details"
+                FailureCode.F9,
+                "a publisher with this fingerprint is already approved with different details",
             )
         record = PublisherRecordV1(
             fingerprint=fingerprint,
@@ -109,7 +111,9 @@ def is_active(record: PublisherRecordV1) -> bool:
 
 def signed_payload(package_digest: str, integration_id: str, version: str) -> bytes:
     """The exact ASCII bytes an Ed25519 signature covers."""
-    return f"{_SIGNED_PAYLOAD_PREFIX}\n{package_digest}\n{integration_id}\n{version}\n".encode("ascii")
+    return f"{_SIGNED_PAYLOAD_PREFIX}\n{package_digest}\n{integration_id}\n{version}\n".encode(
+        "ascii"
+    )
 
 
 def verify_signature(
@@ -132,12 +136,16 @@ def verify_signature(
     if signature.package_digest != package_digest:
         return False
     try:
-        public_key = Ed25519PublicKey.from_public_bytes(base64.b64decode(record.public_key_b64))
+        public_key = Ed25519PublicKey.from_public_bytes(
+            base64.b64decode(record.public_key_b64)
+        )
         signature_bytes = base64.b64decode(signature.signature_b64)
     except ValueError:
         return False
     try:
-        public_key.verify(signature_bytes, signed_payload(package_digest, integration_id, version))
+        public_key.verify(
+            signature_bytes, signed_payload(package_digest, integration_id, version)
+        )
     except InvalidSignature:
         return False
     return True
@@ -145,7 +153,9 @@ def verify_signature(
 
 def _validate_label(label: str) -> None:
     if not 1 <= len(label) <= _MAX_LABEL_LEN:
-        raise PackageError(FailureCode.F4, f"label must be 1..{_MAX_LABEL_LEN} characters")
+        raise PackageError(
+            FailureCode.F4, f"label must be 1..{_MAX_LABEL_LEN} characters"
+        )
     if any(not char.isprintable() for char in label):
         raise PackageError(FailureCode.F4, "label must not contain control characters")
 
@@ -175,14 +185,22 @@ def _load_raw_public_key(key_file: Path) -> bytes:
             raise PackageError(FailureCode.F5, "unreadable PEM public key") from None
         if not isinstance(loaded, Ed25519PublicKey):
             raise PackageError(FailureCode.F5, "key is not an Ed25519 public key")
-        return loaded.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        return loaded.public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw
+        )
     if len(data) == _RAW_KEY_BYTES:
         try:
             key = Ed25519PublicKey.from_public_bytes(data)
         except ValueError:
-            raise PackageError(FailureCode.F5, "invalid raw Ed25519 public key") from None
-        return key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
-    raise PackageError(FailureCode.F5, "key file is not a raw or PEM Ed25519 public key")
+            raise PackageError(
+                FailureCode.F5, "invalid raw Ed25519 public key"
+            ) from None
+        return key.public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw
+        )
+    raise PackageError(
+        FailureCode.F5, "key file is not a raw or PEM Ed25519 public key"
+    )
 
 
 def _read_if_present(path: Path) -> PublisherRecordV1 | None:
@@ -195,22 +213,31 @@ def _read_record(path: Path) -> PublisherRecordV1:
     try:
         data = layout.read_json(path)
     except (ValueError, OSError):
-        raise PackageError(FailureCode.F9, f"publisher record {path.name} is unreadable") from None
+        raise PackageError(
+            FailureCode.F9, f"publisher record {path.name} is unreadable"
+        ) from None
     return _from_dict(data, path.name)
 
 
 def _from_dict(data: Any, name: str) -> PublisherRecordV1:
     if not isinstance(data, dict):
         raise PackageError(FailureCode.F9, f"publisher record {name} is not an object")
-    if data.get("schema_version", 1) != 1 or data.get("algorithm", "ed25519") != "ed25519":
-        raise PackageError(FailureCode.F9, f"publisher record {name} has an unsupported schema")
+    if (
+        data.get("schema_version", 1) != 1
+        or data.get("algorithm", "ed25519") != "ed25519"
+    ):
+        raise PackageError(
+            FailureCode.F9, f"publisher record {name} has an unsupported schema"
+        )
     raw_revoked = data.get("revoked_at")
     if raw_revoked is None:
         revoked_at: str | None = None
     elif isinstance(raw_revoked, str):
         revoked_at = raw_revoked
     else:
-        raise PackageError(FailureCode.F9, f"publisher record {name} has a malformed revoked_at")
+        raise PackageError(
+            FailureCode.F9, f"publisher record {name} has a malformed revoked_at"
+        )
     return PublisherRecordV1(
         fingerprint=_req_str(data, "fingerprint", name),
         public_key_b64=_req_str(data, "public_key_b64", name),
@@ -223,7 +250,9 @@ def _from_dict(data: Any, name: str) -> PublisherRecordV1:
 def _req_str(data: dict[str, Any], key: str, name: str) -> str:
     value = data.get(key)
     if not isinstance(value, str):
-        raise PackageError(FailureCode.F9, f"publisher record {name} field '{key}' is invalid")
+        raise PackageError(
+            FailureCode.F9, f"publisher record {name} field '{key}' is invalid"
+        )
     return value
 
 

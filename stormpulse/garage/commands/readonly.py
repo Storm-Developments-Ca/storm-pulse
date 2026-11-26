@@ -3,7 +3,7 @@ nothing. The agent's zero-risk surface."""
 
 from __future__ import annotations
 
-from typing import Callable
+from collections.abc import Callable
 
 from stormpulse.config import CommandSpec
 from stormpulse.garage.commands.params import bucket_name_param

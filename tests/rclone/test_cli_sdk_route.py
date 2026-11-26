@@ -12,10 +12,14 @@ import pytest
 from stormpulse.cli import rclone as cli_rclone
 
 
-def test_sdk_flag_routes_to_sdk_driver(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_sdk_flag_routes_to_sdk_driver(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     called: dict[str, object] = {}
 
-    def fake(config_path: Path, *, binary_path_override: str | None, force: bool) -> None:
+    def fake(
+        config_path: Path, *, binary_path_override: str | None, force: bool
+    ) -> None:
         called["config"] = config_path
         called["force"] = force
 
@@ -28,10 +32,14 @@ def test_sdk_flag_routes_to_sdk_driver(monkeypatch: pytest.MonkeyPatch, tmp_path
     assert called["force"] is True
 
 
-def test_default_route_uses_legacy(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_default_route_uses_legacy(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     called: dict[str, bool] = {}
 
-    def fake_legacy(config_path: Path, *, binary_path_override: str | None, force: bool) -> None:
+    def fake_legacy(
+        config_path: Path, *, binary_path_override: str | None, force: bool
+    ) -> None:
         called["legacy"] = True
 
     monkeypatch.setattr("stormpulse.rclone.init.run_rclone_init", fake_legacy)

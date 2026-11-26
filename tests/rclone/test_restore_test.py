@@ -59,13 +59,15 @@ def _entries(*pairs: tuple[str, int]) -> list[dict[str, Any]]:
 
 
 def test_selects_largest_smallest_and_one_per_folder() -> None:
-    samples = restore_test.select_samples(_entries(
-        ("backups/full.tar.gz", 5_000_000),
-        ("backups/tiny.meta", 12),
-        ("photos/a.jpg", 2048),
-        ("photos/b.jpg", 4096),
-        ("notes.txt", 100),
-    ))
+    samples = restore_test.select_samples(
+        _entries(
+            ("backups/full.tar.gz", 5_000_000),
+            ("backups/tiny.meta", 12),
+            ("photos/a.jpg", 2048),
+            ("photos/b.jpg", 4096),
+            ("notes.txt", 100),
+        )
+    )
     assert samples == [
         ("backups/full.tar.gz", 5_000_000, "largest"),
         ("backups/tiny.meta", 12, "smallest"),
@@ -82,9 +84,12 @@ def test_reason_priority_dedupes_a_double_selected_object() -> None:
 
 
 def test_root_objects_never_create_a_folder_pick() -> None:
-    samples = restore_test.select_samples(_entries(
-        ("root-a.bin", 10), ("root-b.bin", 20),
-    ))
+    samples = restore_test.select_samples(
+        _entries(
+            ("root-a.bin", 10),
+            ("root-b.bin", 20),
+        )
+    )
     assert [s[2] for s in samples] == ["largest", "smallest"]
 
 
@@ -100,10 +105,12 @@ def test_folder_samples_are_capped() -> None:
 
 
 def test_empty_objects_and_scratch_prefix_are_never_sampled() -> None:
-    samples = restore_test.select_samples(_entries(
-        (".storm-restore-test/old.bin", 10),
-        ("empty-marker", 0),
-    ))
+    samples = restore_test.select_samples(
+        _entries(
+            (".storm-restore-test/old.bin", 10),
+            ("empty-marker", 0),
+        )
+    )
     assert samples == []
 
 
@@ -137,11 +144,7 @@ async def test_success_round_trips_the_whole_segmented_sample(
     # One check covers the whole set; glob metacharacters in keys are
     # escaped in its filters.
     check_args = fake.args_for("check")
-    includes = [
-        check_args[i + 1]
-        for i, a in enumerate(check_args)
-        if a == "--include"
-    ]
+    includes = [check_args[i + 1] for i, a in enumerate(check_args) if a == "--include"]
     assert includes == ["/later.bin", "/photos/pho\\[1\\] \\{a\\}.jpg"]
     assert "--download" in check_args
     assert fake.called("purge")

@@ -16,6 +16,7 @@ from stormpulse.sdk import (
     InitPlan,
     InstallBinary,
     InstallFile,
+    MutationKind,
     RestartOrReload,
     VerifyProbe,
 )
@@ -30,7 +31,6 @@ from stormpulse.wizard import (
 )
 from stormpulse.wizard.engine import _Done, _rollback
 from stormpulse.wizard.mutations import Step
-from stormpulse.sdk import MutationKind
 
 
 def _digest(data: bytes) -> str:
@@ -49,7 +49,11 @@ def _env(tmp_path: Path, **kw: object) -> ApplyEnv:
     state = tmp_path / "state"
     state.mkdir(exist_ok=True)
     return ApplyEnv(
-        config_path=cfg, base_dir=base, systemd_user_dir=units, state_dir=state, **kw  # type: ignore[arg-type]
+        config_path=cfg,
+        base_dir=base,
+        systemd_user_dir=units,
+        state_dir=state,
+        **kw,  # type: ignore[arg-type]
     )
 
 
@@ -110,7 +114,11 @@ def test_claim_toml_section_commits(tmp_path: Path) -> None:
     plan = InitPlan(
         sdk_api=SDK_API,
         integration_id="rclone",
-        mutations=(ClaimTomlSection("rclone", {"enabled": True, "binary_path": "/usr/bin/rclone"}),),
+        mutations=(
+            ClaimTomlSection(
+                "rclone", {"enabled": True, "binary_path": "/usr/bin/rclone"}
+            ),
+        ),
         summary="configure rclone",
     )
     receipt = apply_plan(plan, env, agent_id="agent-1")
@@ -157,7 +165,9 @@ def test_install_file_commits_and_rolls_back(tmp_path: Path) -> None:
     assert installed.stat().st_mode & 0o777 == 0o555
 
     # A second plan that installs then fails: the newly created file is removed.
-    env2 = _env(tmp_path / "b", content_store={_digest(data): data}, probe=lambda c: False)
+    env2 = _env(
+        tmp_path / "b", content_store={_digest(data): data}, probe=lambda c: False
+    )
     plan2 = InitPlan(
         sdk_api=SDK_API,
         integration_id="demo",
@@ -205,7 +215,9 @@ def test_systemd_unit_commits_and_reloads(tmp_path: Path) -> None:
     plan = InitPlan(
         sdk_api=SDK_API,
         integration_id="demo",
-        mutations=(CreateSystemdUserUnit("guard.service", "[Service]\nExecStart=/x\n"),),
+        mutations=(
+            CreateSystemdUserUnit("guard.service", "[Service]\nExecStart=/x\n"),
+        ),
         summary="unit",
     )
     receipt = apply_plan(plan, env, agent_id="a")
@@ -235,7 +247,10 @@ def test_restart_verify_health_failure_rolls_back(tmp_path: Path) -> None:
     plan = InitPlan(
         sdk_api=SDK_API,
         integration_id="demo",
-        mutations=(ClaimTomlSection("demo", {"enabled": True}), RestartOrReload("stormpulse")),
+        mutations=(
+            ClaimTomlSection("demo", {"enabled": True}),
+            RestartOrReload("stormpulse"),
+        ),
         summary="claim then restart",
     )
     original = env.config_path.read_bytes()
@@ -249,7 +264,9 @@ def test_restart_verify_health_failure_rolls_back(tmp_path: Path) -> None:
 
 def test_sdk_api_too_new_refused(tmp_path: Path) -> None:
     env = _env(tmp_path)
-    plan = InitPlan(sdk_api=SDK_API + 1, integration_id="demo", mutations=(VerifyProbe("a.b.v1"),))
+    plan = InitPlan(
+        sdk_api=SDK_API + 1, integration_id="demo", mutations=(VerifyProbe("a.b.v1"),)
+    )
     with pytest.raises(WizardError):
         apply_plan(plan, env, agent_id="a")
 
@@ -288,7 +305,9 @@ class _SyntheticCaddyProvider:
     Compensation removes the drop-in. Optionally fails compensation to prove the
     loud partial-rollback path."""
 
-    def __init__(self, drop_in: Path, main: Path, *, fail_compensate: bool = False) -> None:
+    def __init__(
+        self, drop_in: Path, main: Path, *, fail_compensate: bool = False
+    ) -> None:
         self.drop_in = drop_in
         self.main = main
         self.fail_compensate = fail_compensate
@@ -300,9 +319,13 @@ class _SyntheticCaddyProvider:
         self.drop_in.write_text(mutation.content, encoding="utf-8")
 
     def verify(self, mutation: CaddyDropIn, env: ApplyEnv) -> bool:
-        return self.drop_in.is_file() and "import" in self.main.read_text(encoding="utf-8")
+        return self.drop_in.is_file() and "import" in self.main.read_text(
+            encoding="utf-8"
+        )
 
-    def compensate(self, mutation: CaddyDropIn, env: ApplyEnv, pre: bytes | None) -> None:
+    def compensate(
+        self, mutation: CaddyDropIn, env: ApplyEnv, pre: bytes | None
+    ) -> None:
         if self.fail_compensate:
             raise RuntimeError("caddy reload failed")
         self.drop_in.unlink(missing_ok=True)
@@ -313,7 +336,9 @@ def test_synthetic_caddy_class_scenario_commit_and_rollback(tmp_path: Path) -> N
     drop_in = tmp_path / "conf.d" / "buckets.caddy"
     drop_in.parent.mkdir(parents=True)
     main = tmp_path / "Caddyfile"
-    main.write_text("import conf.d/*.caddy\n", encoding="utf-8")  # operator import present
+    main.write_text(
+        "import conf.d/*.caddy\n", encoding="utf-8"
+    )  # operator import present
     provider = _SyntheticCaddyProvider(drop_in, main)
     env = _env(
         tmp_path,
@@ -362,11 +387,15 @@ def test_synthetic_caddy_class_scenario_commit_and_rollback(tmp_path: Path) -> N
     assert not (env2.systemd_user_dir / "guard.service").exists()  # unit compensated
 
 
-def test_caddy_provider_compensation_failure_is_partial_rollback(tmp_path: Path) -> None:
+def test_caddy_provider_compensation_failure_is_partial_rollback(
+    tmp_path: Path,
+) -> None:
     drop_in = tmp_path / "conf.d" / "b.caddy"
     drop_in.parent.mkdir(parents=True)
     main = tmp_path / "Caddyfile"
-    main.write_text("# empty, drop-in not wired\n", encoding="utf-8")  # verify fails -> rollback
+    main.write_text(
+        "# empty, drop-in not wired\n", encoding="utf-8"
+    )  # verify fails -> rollback
     provider = _SyntheticCaddyProvider(drop_in, main, fail_compensate=True)
     env = _env(tmp_path, providers={"caddy.drop_in.v1": provider})
     plan = InitPlan(

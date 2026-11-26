@@ -9,7 +9,12 @@ import pytest
 
 from fitness.external_loader_p1 import check_external_loader_no_execution, scan_source
 from stormpulse.integrations.external import inspection, install
-from tests.integrations.external._helpers import approve, keypair, make_package, state_dir
+from tests.integrations.external._helpers import (
+    approve,
+    keypair,
+    make_package,
+    state_dir,
+)
 
 
 def test_fence_passes_on_current_code() -> None:
@@ -45,7 +50,9 @@ def test_inspect_never_executes_package_code(tmp_path: Path) -> None:
     state = state_dir(tmp_path)
     approve(state, tmp_path, private)
     src = tmp_path / "src"
-    make_package(src, private, fingerprint, body=b"raise RuntimeError('must never run')\n")
+    make_package(
+        src, private, fingerprint, body=b"raise RuntimeError('must never run')\n"
+    )
     inspection.inspect_package(src, state)  # must not raise from executing the body
 
 
@@ -54,5 +61,7 @@ def test_install_never_executes_package_code(tmp_path: Path) -> None:
     state = state_dir(tmp_path)
     approve(state, tmp_path, private)
     src = tmp_path / "src"
-    make_package(src, private, fingerprint, body=b"raise RuntimeError('must never run')\n")
+    make_package(
+        src, private, fingerprint, body=b"raise RuntimeError('must never run')\n"
+    )
     install.commit_install(src, state_dir=state, agent_id="a")  # must not raise

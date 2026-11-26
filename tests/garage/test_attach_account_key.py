@@ -12,11 +12,11 @@ from typing import Any
 import pytest
 
 from stormpulse.commands.jobs import JobOutcome
+from stormpulse.garage.config import GarageConfig
 from stormpulse.garage.jobs.attach_account_key import (
     make_attach_account_key_handler,
     run_attach_account_key,
 )
-from stormpulse.garage.config import GarageConfig
 
 _BUCKET = "f1dc32249aa1d80a"
 _FULL = _BUCKET + "0" * 48
@@ -26,7 +26,9 @@ _ALIAS = "media"
 
 def _make_config(*, configured: bool = True) -> GarageConfig:
     return GarageConfig(
-        enabled=True, container_name="garaged", garage_binary="/garage",
+        enabled=True,
+        container_name="garaged",
+        garage_binary="/garage",
         docker_binary="/usr/bin/docker",
         config_path=Path("/opt/garage/garage.toml"),
         admin_url="http://127.0.0.1:3903" if configured else "",
@@ -47,17 +49,31 @@ class _FakeAdmin:
         self.alias_result: tuple[bool, str] = (True, "")
         # Default read-back: the key now holds rw on the bucket.
         self.key_info: tuple[dict[str, Any] | None, str] = (
-            {"buckets": [{"id": _FULL, "permissions": {
-                "read": True, "write": True, "owner": False,
-            }}]}, "",
+            {
+                "buckets": [
+                    {
+                        "id": _FULL,
+                        "permissions": {
+                            "read": True,
+                            "write": True,
+                            "owner": False,
+                        },
+                    }
+                ]
+            },
+            "",
         )
 
     def allow_bucket_key(self, *, read, write, owner, **kw):
-        self.calls.append(("allow_bucket_key", {"read": read, "write": write, "owner": owner}))
+        self.calls.append(
+            ("allow_bucket_key", {"read": read, "write": write, "owner": owner})
+        )
         return self.allow_result
 
     def deny_bucket_key(self, *, read, write, owner, **kw):
-        self.calls.append(("deny_bucket_key", {"read": read, "write": write, "owner": owner}))
+        self.calls.append(
+            ("deny_bucket_key", {"read": read, "write": write, "owner": owner})
+        )
         return self.deny_result
 
     def add_bucket_alias_local(self, **kw):
@@ -74,7 +90,12 @@ class _FakeAdmin:
 
 def _install(monkeypatch):
     fake = _FakeAdmin()
-    for name in ("allow_bucket_key", "deny_bucket_key", "add_bucket_alias_local", "get_key_info"):
+    for name in (
+        "allow_bucket_key",
+        "deny_bucket_key",
+        "add_bucket_alias_local",
+        "get_key_info",
+    ):
         monkeypatch.setattr(
             f"stormpulse.garage.jobs.attach_account_key.admin_api.{name}",
             getattr(fake, name),
@@ -84,8 +105,12 @@ def _install(monkeypatch):
 
 async def _run(fake, *, tier="rw", config=None) -> JobOutcome:
     return await run_attach_account_key(
-        progress=_Progress(), garage_config=config or _make_config(),
-        bucket_id=_BUCKET, account_key_id=_KEY, local_alias=_ALIAS, tier=tier,
+        progress=_Progress(),
+        garage_config=config or _make_config(),
+        bucket_id=_BUCKET,
+        account_key_id=_KEY,
+        local_alias=_ALIAS,
+        tier=tier,
     )
 
 
@@ -101,15 +126,32 @@ async def test_attach_rw_confirmed(monkeypatch):
     # Precise set: rw denies the complement (owner) so a re-attach can NARROW.
     narrow = next(c for c in fake.calls if c[0] == "deny_bucket_key")
     assert narrow[1] == {"read": False, "write": False, "owner": True}
-    assert fake.ops() == ["allow_bucket_key", "deny_bucket_key", "add_bucket_alias_local", "get_key_info"]
+    assert fake.ops() == [
+        "allow_bucket_key",
+        "deny_bucket_key",
+        "add_bucket_alias_local",
+        "get_key_info",
+    ]
 
 
 @pytest.mark.asyncio
 async def test_attach_ro_grants_read_only(monkeypatch):
     fake = _install(monkeypatch)
-    fake.key_info = ({"buckets": [{"id": _FULL, "permissions": {
-        "read": True, "write": False, "owner": False,
-    }}]}, "")
+    fake.key_info = (
+        {
+            "buckets": [
+                {
+                    "id": _FULL,
+                    "permissions": {
+                        "read": True,
+                        "write": False,
+                        "owner": False,
+                    },
+                }
+            ]
+        },
+        "",
+    )
     outcome = await _run(fake, tier="ro")
     assert outcome.success is True
     grant = next(c for c in fake.calls if c[0] == "allow_bucket_key")
@@ -122,9 +164,21 @@ async def test_attach_ro_grants_read_only(monkeypatch):
 @pytest.mark.asyncio
 async def test_attach_owner(monkeypatch):
     fake = _install(monkeypatch)
-    fake.key_info = ({"buckets": [{"id": _FULL, "permissions": {
-        "read": True, "write": True, "owner": True,
-    }}]}, "")
+    fake.key_info = (
+        {
+            "buckets": [
+                {
+                    "id": _FULL,
+                    "permissions": {
+                        "read": True,
+                        "write": True,
+                        "owner": True,
+                    },
+                }
+            ]
+        },
+        "",
+    )
     outcome = await _run(fake, tier="owner")
     assert outcome.success is True
     grant = next(c for c in fake.calls if c[0] == "allow_bucket_key")
@@ -184,11 +238,27 @@ async def test_unconfigured_fails(monkeypatch):
 def test_factory_requires_params_and_valid_tier():
     cfg = _make_config()
     assert make_attach_account_key_handler(cfg, {}) is None
-    assert make_attach_account_key_handler(cfg, {
-        "bucket_id": _BUCKET, "account_key_id": _KEY, "local_alias": _ALIAS,
-        "tier": "admin",  # invalid
-    }) is None
-    assert make_attach_account_key_handler(cfg, {
-        "bucket_id": _BUCKET, "account_key_id": _KEY, "local_alias": _ALIAS,
-        "tier": "rw",
-    }) is not None
+    assert (
+        make_attach_account_key_handler(
+            cfg,
+            {
+                "bucket_id": _BUCKET,
+                "account_key_id": _KEY,
+                "local_alias": _ALIAS,
+                "tier": "admin",  # invalid
+            },
+        )
+        is None
+    )
+    assert (
+        make_attach_account_key_handler(
+            cfg,
+            {
+                "bucket_id": _BUCKET,
+                "account_key_id": _KEY,
+                "local_alias": _ALIAS,
+                "tier": "rw",
+            },
+        )
+        is not None
+    )

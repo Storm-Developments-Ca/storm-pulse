@@ -5,6 +5,7 @@ VENV ?= .venv/bin/
 PYTHON ?= $(VENV)python
 LINT_IMPORTS ?= $(VENV)lint-imports
 SKYLOS ?= $(VENV)skylos
+RUFF ?= $(VENV)ruff
 
 # Diff base for quality and comments-diff; CI passes the push's base.
 BASE ?= origin/main
@@ -12,16 +13,16 @@ SCA_DIR ?= /tmp/stormpulse-sca
 
 GARAGE_COMPOSE = docker compose -f docker/garage.test.yml
 
-.PHONY: check gates gates-clone test mypy fitness deadcode security quality pre-release-check release-smoke clean \
+.PHONY: check gates gates-clone format test mypy fitness deadcode security quality pre-release-check release-smoke clean \
         wire-contract log-line-contract garage-up garage-down test-wire test-garage-wire \
         test-ci
 
 # Umbrella: every check in one command. No Docker, no network (except
 # `security`, whose AI-defect checks may consult the PyPI registry).
-check: quality comments-diff security test mypy fitness deadcode
+check: format quality comments-diff security test mypy fitness deadcode
 
 # What CI runs, under the name the build workflow asks for, on the uncommitted tree.
-gates: gates-clone security test mypy fitness deadcode
+gates: format gates-clone security test mypy fitness deadcode
 
 # Clone targets read only commits, so a throwaway clone commits the tree.
 CLONE_TARGETS := quality comments-diff
@@ -95,6 +96,11 @@ test-garage-wire:
 
 mypy:
 	$(PYTHON) -m mypy .
+
+# First, so every later gate reads the bytes the pre-commit hook will commit.
+format:
+	$(RUFF) check .
+	$(RUFF) format --check .
 
 # CORE-001: import-linter checks topology; fitness/ runs the remaining checks.
 # See _architecture/adrs/core/001-fitness-functions.md.

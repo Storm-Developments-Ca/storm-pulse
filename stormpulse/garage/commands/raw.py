@@ -3,7 +3,7 @@ with validated params, no orchestration."""
 
 from __future__ import annotations
 
-from typing import Callable
+from collections.abc import Callable
 
 from stormpulse.config import CommandSpec, ParamDef
 from stormpulse.garage.commands.params import (
@@ -19,6 +19,8 @@ def build_raw_specs(
     garage_cli: Callable[..., list[str]],
 ) -> dict[str, CommandSpec]:
     """Build the state-changing CLI passthrough specs on the shared prefix."""
+    # argv tokens grouped so each template reads as its command line.
+    # fmt: off
     return {
         "garage_bucket_create": CommandSpec(
             group="garage",
@@ -207,3 +209,4 @@ def build_raw_specs(
             },
         ),
     }
+    # fmt: on

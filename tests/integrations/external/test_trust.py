@@ -38,7 +38,9 @@ def _fingerprint(raw_pub: bytes) -> str:
     return "sha256:" + hashlib.sha256(raw_pub).hexdigest()
 
 
-def _sign(private: Ed25519PrivateKey, digest: str, integration_id: str, version: str) -> str:
+def _sign(
+    private: Ed25519PrivateKey, digest: str, integration_id: str, version: str
+) -> str:
     payload = trust.signed_payload(digest, integration_id, version)
     return base64.b64encode(private.sign(payload)).decode("ascii")
 
@@ -69,7 +71,8 @@ def test_t18_revoke_idempotent_and_no_readd(tmp_path: Path) -> None:
     record = trust.add_publisher(tmp_path, key_file, "k")
     revoked = trust.revoke_publisher(tmp_path, record.fingerprint)
     assert revoked.revoked_at is not None
-    assert trust.revoke_publisher(tmp_path, record.fingerprint).revoked_at == revoked.revoked_at
+    again = trust.revoke_publisher(tmp_path, record.fingerprint)
+    assert again.revoked_at == revoked.revoked_at
     with pytest.raises(PackageError) as excinfo:
         trust.add_publisher(tmp_path, key_file, "k")
     assert excinfo.value.code is FailureCode.F7

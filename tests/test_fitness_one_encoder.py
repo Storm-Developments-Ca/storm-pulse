@@ -22,8 +22,8 @@ def _tree(tmp_path: Path, files: dict[str, str]) -> Path:
 def test_live_agent_offends_only_where_the_baseline_says() -> None:
     assert check_one_encoder() == [
         "stormpulse/integrations/external/layout.py:76 spells its own compact JSON; use canonical_json",
-        "stormpulse/wizard/journal.py:157 spells its own compact JSON; use canonical_json",
-        "stormpulse/wizard/receipt.py:56 spells its own compact JSON; use canonical_json",
+        "stormpulse/wizard/journal.py:154 spells its own compact JSON; use canonical_json",
+        "stormpulse/wizard/receipt.py:55 spells its own compact JSON; use canonical_json",
     ]
 
 

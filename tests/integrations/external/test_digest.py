@@ -50,7 +50,9 @@ def test_reference_vector(tmp_path: Path) -> None:
         },
     )
     result = d.scan_and_hash(tree)
-    assert result.package_digest == _reference_digest({d.MANIFEST_NAME: b"m", "sub/f.txt": b"hello"})
+    assert result.package_digest == _reference_digest(
+        {d.MANIFEST_NAME: b"m", "sub/f.txt": b"hello"}
+    )
     assert result.file_count == 2  # signature excluded from the digest set
     assert result.manifest_bytes == b"m"
     assert result.signature_bytes == b"SIGNATURE-BYTES"
@@ -75,23 +77,35 @@ def test_t02_metadata_independent(tmp_path: Path) -> None:
 
 
 def test_t03_content_changes_digest(tmp_path: Path) -> None:
-    left = _write_tree(tmp_path / "left", {d.MANIFEST_NAME: _MANIFEST, "f.txt": b"data"})
-    right = _write_tree(tmp_path / "right", {d.MANIFEST_NAME: _MANIFEST, "f.txt": b"datb"})
+    left = _write_tree(
+        tmp_path / "left", {d.MANIFEST_NAME: _MANIFEST, "f.txt": b"data"}
+    )
+    right = _write_tree(
+        tmp_path / "right", {d.MANIFEST_NAME: _MANIFEST, "f.txt": b"datb"}
+    )
     assert d.scan_and_hash(left).package_digest != d.scan_and_hash(right).package_digest
 
 
 def test_t04_structure_changes_digest(tmp_path: Path) -> None:
     base = _write_tree(tmp_path / "base", {d.MANIFEST_NAME: _MANIFEST, "f.txt": b"x"})
-    added = _write_tree(tmp_path / "added", {d.MANIFEST_NAME: _MANIFEST, "f.txt": b"x", "g.txt": b"x"})
-    renamed = _write_tree(tmp_path / "renamed", {d.MANIFEST_NAME: _MANIFEST, "renamed.txt": b"x"})
+    added = _write_tree(
+        tmp_path / "added", {d.MANIFEST_NAME: _MANIFEST, "f.txt": b"x", "g.txt": b"x"}
+    )
+    renamed = _write_tree(
+        tmp_path / "renamed", {d.MANIFEST_NAME: _MANIFEST, "renamed.txt": b"x"}
+    )
     base_digest = d.scan_and_hash(base).package_digest
     assert d.scan_and_hash(added).package_digest != base_digest
     assert d.scan_and_hash(renamed).package_digest != base_digest
 
 
 def test_signature_excluded_from_digest(tmp_path: Path) -> None:
-    left = _write_tree(tmp_path / "left", {d.MANIFEST_NAME: _MANIFEST, d.SIGNATURE_NAME: b"A"})
-    right = _write_tree(tmp_path / "right", {d.MANIFEST_NAME: _MANIFEST, d.SIGNATURE_NAME: b"BBBB"})
+    left = _write_tree(
+        tmp_path / "left", {d.MANIFEST_NAME: _MANIFEST, d.SIGNATURE_NAME: b"A"}
+    )
+    right = _write_tree(
+        tmp_path / "right", {d.MANIFEST_NAME: _MANIFEST, d.SIGNATURE_NAME: b"BBBB"}
+    )
     assert d.scan_and_hash(left).package_digest == d.scan_and_hash(right).package_digest
 
 
@@ -126,7 +140,8 @@ def test_t07_file_size_boundary(tmp_path: Path) -> None:
     )
     d.scan_and_hash(at_limit)  # exact limit passes
     over = _write_tree(
-        tmp_path / "over", {d.MANIFEST_NAME: _MANIFEST, "big": b"x" * (d.MAX_FILE_BYTES + 1)}
+        tmp_path / "over",
+        {d.MANIFEST_NAME: _MANIFEST, "big": b"x" * (d.MAX_FILE_BYTES + 1)},
     )
     with pytest.raises(PackageError) as excinfo:
         d.scan_and_hash(over)
@@ -134,9 +149,13 @@ def test_t07_file_size_boundary(tmp_path: Path) -> None:
 
 
 def test_t07_manifest_size_boundary(tmp_path: Path) -> None:
-    at_limit = _write_tree(tmp_path / "ok", {d.MANIFEST_NAME: b"m" * d.MAX_MANIFEST_BYTES})
+    at_limit = _write_tree(
+        tmp_path / "ok", {d.MANIFEST_NAME: b"m" * d.MAX_MANIFEST_BYTES}
+    )
     d.scan_and_hash(at_limit)
-    over = _write_tree(tmp_path / "over", {d.MANIFEST_NAME: b"m" * (d.MAX_MANIFEST_BYTES + 1)})
+    over = _write_tree(
+        tmp_path / "over", {d.MANIFEST_NAME: b"m" * (d.MAX_MANIFEST_BYTES + 1)}
+    )
     with pytest.raises(PackageError) as excinfo:
         d.scan_and_hash(over)
     assert excinfo.value.code is FailureCode.F3
@@ -173,7 +192,10 @@ def test_t07_signature_size_boundary(tmp_path: Path) -> None:
     assert d.scan_and_hash(at_limit).signature_bytes == b"s" * d.MAX_SIGNATURE_BYTES
     over = _write_tree(
         tmp_path / "over",
-        {d.MANIFEST_NAME: _MANIFEST, d.SIGNATURE_NAME: b"s" * (d.MAX_SIGNATURE_BYTES + 1)},
+        {
+            d.MANIFEST_NAME: _MANIFEST,
+            d.SIGNATURE_NAME: b"s" * (d.MAX_SIGNATURE_BYTES + 1),
+        },
     )
     with pytest.raises(PackageError) as excinfo:
         d.scan_and_hash(over)
@@ -186,15 +208,21 @@ def test_missing_source_is_f1(tmp_path: Path) -> None:
     assert excinfo.value.code is FailureCode.F1
 
 
-def test_file_count_limit_fails_early(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_file_count_limit_fails_early(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(d, "MAX_FILES", 2)
-    tree = _write_tree(tmp_path / "pkg", {d.MANIFEST_NAME: _MANIFEST, "a": b"1", "b": b"2"})
+    tree = _write_tree(
+        tmp_path / "pkg", {d.MANIFEST_NAME: _MANIFEST, "a": b"1", "b": b"2"}
+    )
     with pytest.raises(PackageError) as excinfo:
         d.scan_and_hash(tree)
     assert excinfo.value.code is FailureCode.F3
 
 
-def test_total_byte_budget_aborts_mid_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_total_byte_budget_aborts_mid_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(d, "MAX_TOTAL_BYTES", 5)
     tree = _write_tree(tmp_path / "pkg", {d.MANIFEST_NAME: b"m", "big.txt": b"x" * 8})
     with pytest.raises(PackageError) as excinfo:
@@ -203,7 +231,9 @@ def test_total_byte_budget_aborts_mid_read(tmp_path: Path, monkeypatch: pytest.M
 
 
 def test_leading_dot_name_rejected(tmp_path: Path) -> None:
-    tree = _write_tree(tmp_path / "pkg", {d.MANIFEST_NAME: _MANIFEST, ".DS_Store": b"junk"})
+    tree = _write_tree(
+        tmp_path / "pkg", {d.MANIFEST_NAME: _MANIFEST, ".DS_Store": b"junk"}
+    )
     with pytest.raises(PackageError) as excinfo:
         d.scan_and_hash(tree)
     assert excinfo.value.code is FailureCode.F2
@@ -212,7 +242,10 @@ def test_leading_dot_name_rejected(tmp_path: Path) -> None:
 def test_bytecode_cache_dir_rejected(tmp_path: Path) -> None:
     tree = _write_tree(
         tmp_path / "pkg",
-        {d.MANIFEST_NAME: _MANIFEST, "__pycache__/mod.cpython-312.pyc": b"\x00bytecode"},
+        {
+            d.MANIFEST_NAME: _MANIFEST,
+            "__pycache__/mod.cpython-312.pyc": b"\x00bytecode",
+        },
     )
     with pytest.raises(PackageError) as excinfo:
         d.scan_and_hash(tree)
@@ -220,7 +253,9 @@ def test_bytecode_cache_dir_rejected(tmp_path: Path) -> None:
 
 
 def test_loose_bytecode_file_rejected(tmp_path: Path) -> None:
-    tree = _write_tree(tmp_path / "pkg", {d.MANIFEST_NAME: _MANIFEST, "mod.pyc": b"\x00bytecode"})
+    tree = _write_tree(
+        tmp_path / "pkg", {d.MANIFEST_NAME: _MANIFEST, "mod.pyc": b"\x00bytecode"}
+    )
     with pytest.raises(PackageError) as excinfo:
         d.scan_and_hash(tree)
     assert excinfo.value.code is FailureCode.F2
@@ -229,7 +264,10 @@ def test_loose_bytecode_file_rejected(tmp_path: Path) -> None:
 def test_copy_tree_rejects_bytecode(tmp_path: Path) -> None:
     src = _write_tree(
         tmp_path / "src",
-        {d.MANIFEST_NAME: _MANIFEST, "__pycache__/mod.cpython-312.pyc": b"\x00bytecode"},
+        {
+            d.MANIFEST_NAME: _MANIFEST,
+            "__pycache__/mod.cpython-312.pyc": b"\x00bytecode",
+        },
     )
     with pytest.raises(PackageError) as excinfo:
         d.copy_tree(src, tmp_path / "dest")
@@ -247,10 +285,16 @@ def test_copy_tree_rejects_symlink(tmp_path: Path) -> None:
 def test_copy_tree_roundtrip_matches_source_digest(tmp_path: Path) -> None:
     src = _write_tree(
         tmp_path / "src",
-        {d.MANIFEST_NAME: _MANIFEST, "a/b.txt": b"hello", "c.txt": b"world", d.SIGNATURE_NAME: b"sig"},
+        {
+            d.MANIFEST_NAME: _MANIFEST,
+            "a/b.txt": b"hello",
+            "c.txt": b"world",
+            d.SIGNATURE_NAME: b"sig",
+        },
     )
     dest = tmp_path / "dest"
     d.copy_tree(src, dest)
     assert d.scan_and_hash(dest).package_digest == d.scan_and_hash(src).package_digest
     assert (dest / "a" / "b.txt").read_bytes() == b"hello"
-    assert (dest / d.SIGNATURE_NAME).read_bytes() == b"sig"  # copied even though digest-excluded
+    # Copied even though digest-excluded.
+    assert (dest / d.SIGNATURE_NAME).read_bytes() == b"sig"

@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = "AGPL-3.0"
 dependencies = [
-    "websockets>=14.0,<15.0",
+    "websockets>=17.4",
     "psutil>=6.0",
     "cryptography>=50.0.2",
 ]
@@ -26,12 +26,12 @@ dev = [
     "mypy>=1.13,<3.0",
     "types-psutil>=6.0",
     "import-linter>=2.0",
-    "ruff>=0.8.0",
+    "ruff==0.17.0",
     "pre-commit>=4.0",
     "skylos==4.35.0",
     # Floors past their advisories (SCA, 2026-10-21; virtualenv again 2026-10-24):
     # dev-only, pulled in by requests/httpx and pre-commit, never shipped to a node.
-    "certifi>=2026.10.19",
+    "certifi>=2026.11.20",
     "virtualenv>=21.14.13",
 ]
 
