@@ -12,6 +12,26 @@
 # Function 11 opening baseline (2026-09-29): lines inside long comments and
 # docstrings that point at another repository. Each leaves when its file is
 # rewritten to describe the behaviour instead. Only shrinks.
+# Function 11 private names (2026-11-26): a private deployment's names left in tests and
+# sealed ADRs. Each leaves when its file is made generic. Only shrinks.
+_architecture/adrs/core/007-external-integration-loader-and-command-contributor-grant.md:171 names a private deployment; keep it generic
+_architecture/adrs/core/007-external-integration-loader-and-command-contributor-grant.md:224 names a private deployment; keep it generic
+_architecture/adrs/core/009-deploy-investigation-node-local-bounds.md:247 names a private deployment; keep it generic
+tests/integrations/external/test_config_check.py:3 names a private deployment; keep it generic
+tests/integrations/external/test_config_check.py:5 names a private deployment; keep it generic
+tests/integrations/test_cli_doctor_p2.py:43 names a private deployment; keep it generic
+tests/sdk/test_declaration.py:32 names a private deployment; keep it generic
+tests/sdk/test_declaration.py:111 names a private deployment; keep it generic
+tests/sdk/test_declaration.py:156 names a private deployment; keep it generic
+tests/sdk/test_declaration.py:219 names a private deployment; keep it generic
+tests/sdk/test_declaration.py:223 names a private deployment; keep it generic
+tests/sdk/test_declaration.py:226 names a private deployment; keep it generic
+tests/sdk/test_declaration.py:236 names a private deployment; keep it generic
+tests/sdk/test_declaration.py:239 names a private deployment; keep it generic
+tests/sdk/test_declaration.py:243 names a private deployment; keep it generic
+tests/wizard/test_engine.py:353 names a private deployment; keep it generic
+tests/wizard/test_engine.py:403 names a private deployment; keep it generic
+tests/wizard/test_journal.py:120 names a private deployment; keep it generic
 # Function 15: bytes already on disk under a digest; each moves to canonical_json with its own migration.
 stormpulse/integrations/external/layout.py:76 spells its own compact JSON; use canonical_json
 stormpulse/wizard/receipt.py:55 spells its own compact JSON; use canonical_json

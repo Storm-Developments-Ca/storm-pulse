@@ -48,3 +48,21 @@ def test_the_glossary_may_name_the_word_it_forbids(
     )
     monkeypatch.setattr(fn11, "ROOT", tmp_path)
     assert fn11.check_self_contained_docs() == []
+
+
+def test_a_private_deployment_name_is_named_by_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "test_x.py").write_text(
+        'ID = "buckets_gate"\n# seen on montreal-1\nok = "fleet"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "README.md").write_text(
+        "Copyright (c) 2026 Mathew Storm.\nAsk Mathew.\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(fn11, "ROOT", tmp_path)
+    assert fn11.check_self_contained_docs() == [
+        "README.md:2 names a private deployment; keep it generic",
+        "test_x.py:1 names a private deployment; keep it generic",
+        "test_x.py:2 names a private deployment; keep it generic",
+    ]
