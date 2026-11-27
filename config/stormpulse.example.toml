@@ -134,6 +134,17 @@ db_path = "/home/deploy/.local/share/stormpulse/stormpulse.db"
 # zpool_binary = "/usr/sbin/zpool"
 
 # ---------------------------------------------------------------------------
+# Security watch (optional) - reports SSH logins read from sshd's journal.
+# The agent's user reads the journal through its group (systemd-journal or adm).
+# An accepted login from an address in known_ips rates 1, not 10. ADR CORE-014.
+# ---------------------------------------------------------------------------
+#
+# [security_watch]
+# enabled = true
+# ssh_logins = true
+# known_ips = ["203.0.113.10", "2001:db8::10"]
+
+# ---------------------------------------------------------------------------
 # Deploy investigation (optional) - what `stormpulse investigate deploy` may
 # look for on THIS node. ADR CORE-009.
 #

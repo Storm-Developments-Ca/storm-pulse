@@ -21,6 +21,7 @@ from stormpulse.cli.rclone import add_rclone_subparser
 from stormpulse.cli.renew import add_renew_subparser
 from stormpulse.cli.restart import add_restart_subparser
 from stormpulse.cli.run import add_run_subparser
+from stormpulse.cli.security_watch import add_security_watch_subparser
 from stormpulse.cli.signoff import add_signoff_subparser
 from stormpulse.cli.status import add_status_subparser
 from stormpulse.cli.update import add_update_subparser
@@ -42,6 +43,7 @@ REGISTRARS = (
     add_garage_subparser,
     add_caddy_subparser,
     add_rclone_subparser,
+    add_security_watch_subparser,
     add_logging_subparser,
     add_signoff_subparser,
     add_integration_subparser,

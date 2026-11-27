@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The agent reports SSH logins, rated on the box.** A new built-in
+  Integration, `security_watch`, enabled by a `[security_watch]` table with its
+  one watcher, `ssh_logins`, reads sshd's journal on every state push. Every
+  event carries a rating from 1 to 10, where 10 means someone is in; this
+  watcher sends only 1 and 10. Each accepted login leaves on
+  the push that reads it as a `security_watch` / `ssh_login_accepted` event
+  (rating, user, source address, key fingerprint, method), rated 10, or 1 from an
+  address in `known_ips`. Failed attempts leave once an hour as
+  `security_watch` / `ssh_logins`: failed attempts, distinct sources, accepted
+  logins and the five most-tried usernames (cut to 32 characters), sent at zero
+  too. The rollup counts sources and names none. The new `security_watch_refresh`
+  command reads on demand, and `stormpulse security_watch init` writes the table, offers the SSH session's own
+  address as known, and prints the one root command when the agent's user cannot
+  read the journal; it never runs it (ADR CORE-014).
+  This adds an Integration, two events and a command, so both the integrations
+  digest and the contract digest move: update the control plane first, then the
+  agents.
 - **The agent reports a node's installed packages, and again whenever dpkg
   changes.** A new agent-sent message, `inventory.packages`, carries the node's
   release codename and every installed dpkg package folded to its source package

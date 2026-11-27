@@ -50,6 +50,7 @@ def _every_buildable_command() -> set[str]:
         | set(build_caddy_specs(caddy))
         | set(build_rclone_specs(RcloneConfig(enabled=True)))
         | {"zfs_refresh"}
+        | {"security_watch_refresh"}
     )
 
 

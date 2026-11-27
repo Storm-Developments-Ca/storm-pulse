@@ -190,7 +190,9 @@ capability:
 
 **Data minimization**:
 The agent processes as little personal information as the job allows.
-Its only personal-data path is log shipping; metrics, telemetry, and
+Its personal-data paths are two: log shipping, and `security_watch`'s SSH
+login events (each accepted login's source address, local account name and
+key fingerprint; CORE-014 states the whole set). Metrics, telemetry, and
 cert-lifecycle events carry infrastructure metadata, not people. A new
 log source or parser states what personal data rides it before it
 merges, and prefers carrying none.

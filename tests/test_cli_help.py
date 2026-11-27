@@ -53,7 +53,8 @@ def test_a_newly_registered_command_appears_unprompted(
 
 
 @pytest.mark.parametrize(
-    "group", ["config", "garage", "caddy", "rclone", "logging", "signoff"]
+    "group",
+    ["config", "garage", "caddy", "rclone", "security_watch", "logging", "signoff"],
 )
 def test_a_group_without_a_subcommand_prints_its_own_help(
     group: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

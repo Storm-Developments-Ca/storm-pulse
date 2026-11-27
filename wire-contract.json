@@ -2068,13 +2068,17 @@
       },
       "result": null
     },
+    "security_watch_refresh": {
+      "params": {},
+      "result": null
+    },
     "zfs_refresh": {
       "params": {},
       "result": null
     }
   },
-  "contract_digest": "sha256:48acc9428ae91c64b324067da4b494cb80cd034a5b1e7bb282ac4914f4ce6a55",
-  "digest": "sha256:bdd27d99784b1bbfd1f78d9a023b68ef36679f345c1ec533f7ae9c709aa4324b",
+  "contract_digest": "sha256:3f5760d81fb6c8622f7dda3cb04330288ddcbc78156c4b90adcf18e9729d9585",
+  "digest": "sha256:c8d47deb4967bbd26005ac08438d818c921ac8aeb032d9878ddf1cdb36737695",
   "digest_covers": "integrations",
   "integration_events": {
     "segment": {
@@ -2161,6 +2165,16 @@
         }
       },
       "root": "GarageState"
+    },
+    "security_watch": {
+      "classes": {
+        "SecurityWatchState": {
+          "accepted_logins": null,
+          "failed_attempts": null,
+          "hour_started_at": null
+        }
+      },
+      "root": "SecurityWatchState"
     },
     "zfs": {
       "classes": {
@@ -2724,6 +2738,21 @@
             "quota_running",
             "retries_exhausted",
             "status"
+          ]
+        },
+        "security_watch": {
+          "ssh_login_accepted": [
+            "fingerprint",
+            "method",
+            "rating",
+            "source_address",
+            "user"
+          ],
+          "ssh_logins": [
+            "accepted_logins",
+            "distinct_sources",
+            "failed_attempts",
+            "top_usernames"
           ]
         },
         "signoff": {

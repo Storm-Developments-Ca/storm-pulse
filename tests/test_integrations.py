@@ -551,11 +551,14 @@ def test_a_locally_loaded_adapter_with_no_components_is_never_refused(
     assert _about_components() == []
 
 
-def test_in_tree_integrations_split_two_declare_two_say_why() -> None:
+def test_in_tree_integrations_split_two_declare_three_say_why() -> None:
     by_id = {i.id: i for i in registered_integrations() if i.in_release_catalog}
     declare = {k for k, i in by_id.items() if i.components is not None}
     opt_out = {k for k, i in by_id.items() if i.no_components_reason}
-    assert (declare, opt_out) == ({"garage", "rclone"}, {"caddy", "zfs"})
+    assert (declare, opt_out) == (
+        {"garage", "rclone"},
+        {"caddy", "security_watch", "zfs"},
+    )
 
 
 def test_a_declared_wire_shape_reaches_the_contract_under_its_id(

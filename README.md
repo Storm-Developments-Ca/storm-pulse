@@ -204,6 +204,9 @@ Run `stormpulse init` to generate a config interactively - see the [Setup Guide]
 | `garage` | `hint_file` | Absolute path to a JSON file, owned by the agent's user, that names bucket ids to re-read on the next push; with it set, a `ListBuckets` membership diff runs every minute and every bucket is re-read every five minutes instead of every push (optional; unset keeps the walk on every push) |
 | `zfs` | `enabled` | Report ZFS pool health every five minutes: one `zfs` / `pool_reading` event per pool and the whole pool in the state blob. Read only; needs OpenZFS 2.3 or newer (optional, default: absent). [ADR CORE-013](_architecture/adrs/core/013-zfs-pool-health-integration.md) |
 | `zfs` | `zpool_binary` | Absolute path to `zpool` (optional, default `/usr/sbin/zpool`) |
+| `security_watch` | `enabled` | Report SSH logins read from sshd's journal: each accepted login as a `security_watch` / `ssh_login_accepted` event on the push that reads it, and failed attempts as one hourly `ssh_logins` count that names no source address. Read only; the agent's user reads the journal through its group (`systemd-journal` or `adm`), never as root. `stormpulse security_watch init` writes the table (optional, default: absent). [ADR CORE-014](_architecture/adrs/core/014-security-watch-integration.md) |
+| `security_watch` | `ssh_logins` | Turn on the SSH login watcher; required with `enabled`, and nothing is read unless both are true |
+| `security_watch` | `known_ips` | IP addresses, not networks, whose accepted logins rate 1 instead of 10 (optional, default empty) |
 
 ## Documentation
 

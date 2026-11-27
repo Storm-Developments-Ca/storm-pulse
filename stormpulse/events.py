@@ -256,9 +256,9 @@ class EventBuffer:
         event["seq"] = self._seq
         return event
 
-    def append(self, event: dict[str, Any]) -> None:
-        """Buffer one event, dropping the oldest when full."""
-        self.extend([event])
+    def append(self, event: dict[str, Any]) -> int:
+        """Buffer one event, dropping the oldest when full; returns its ``seq``."""
+        return self.extend([event]).start
 
     def extend(self, batch: list[dict[str, Any]], *, refused: int = 0) -> range:
         """Buffer *batch* in order under one lock, counting *refused* events as
@@ -365,8 +365,9 @@ def now_iso() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
-def emit(kind: str, *, source: str, **fields: Any) -> None:
-    """Record one wide event. Cheap, non-blocking, never touches the network.
+def emit(kind: str, *, source: str, **fields: Any) -> int | None:
+    """Record one wide event; its ``seq``, or None when refused. Cheap,
+    non-blocking, never touches the network.
 
     ``None`` and empty-string fields are elided; an event carrying a field its
     (source, kind) never declared is refused whole and counted, so a forbidden
@@ -380,9 +381,9 @@ def emit(kind: str, *, source: str, **fields: Any) -> None:
     if command_ref:
         event["command_ref"] = command_ref
     if admit(event, fields):
-        _BUFFER.append(event)
-    else:
-        _BUFFER.refuse()
+        return _BUFFER.append(event)
+    _BUFFER.refuse()
+    return None
 
 
 def admit(event: dict[str, Any], fields: Mapping[str, Any]) -> bool:
