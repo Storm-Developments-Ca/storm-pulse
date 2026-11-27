@@ -282,6 +282,35 @@ nothing leaves that software unseen. An external adapter that declares none stil
 loads: `stormpulse integration doctor` and the agent log name it, because a
 missing inventory line must never take a node's commands away.
 
+**Decisions 16 to 18, added 2026-11-26 (seal pending): the kernel stops naming
+Integrations in Foundation.** Decision 4 took Integration names out of config and the
+wire payload; three Foundation surfaces still carried them.
+
+16. **An Integration declares its own failure reasons.** `FailureReason` keeps the
+    kernel's reasons (dispatch, subprocess, job lifecycle); each Integration declares
+    the codes its handlers return, and the closed set
+    [CORE-011](011-wire-protocol-v2.md) decision 9 requires is the kernel's plus every
+    registered Integration's, fixed at boot. A code has one owner: a second declarer
+    is refused at boot and in fitness, the rule decision 13 set for enricher parsers.
+    The published vocabulary is the kernel's reasons, then each Integration's in the
+    order `agent/integrations_manifest.py` registers them, so the manifest's order is
+    part of the wire contract and Function 9 fails on a reorder.
+
+17. **Log parsers are a contract capability, keyed by parser name.** An Integration
+    declares `log_parsers` beside decision 13's `log_enrichers`: garage declares
+    `garage_s3`, caddy `caddy_json`. Config validates a log group's parser against
+    the kernel's parsers plus the registered ones, and the logging loop looks a parser
+    up the same way. Parser names are disjoint, as enricher keys are.
+
+18. **The wizard SDK has one generic capability mutation.** The Caddy-named mutation
+    becomes a mutation that names a capability token and carries its arguments; the
+    wizard applies it through whichever Integration provides the token
+    (`capabilities`), so the SDK names no Integration. Function 8's token fence is
+    unchanged.
+
+All three are agent-only: `wire-contract.json` and `log-line-contract.json`
+regenerate byte-identical, so the control plane does not move.
+
 ## Change log
 
 - 2026-06-18: Accepted (decisions 1-8).
@@ -310,3 +339,4 @@ as the reference Integration).
   `command_specs_digest` is unmoved and decision 8's first-party command fence is
   untouched.
 - 2026-11-19: decision 15 added and sealed in `993991d`, which adds the Function 5 check.
+- 2026-11-26: decisions 16-18 drafted (kernel names no Integration in Foundation); seal pending.
