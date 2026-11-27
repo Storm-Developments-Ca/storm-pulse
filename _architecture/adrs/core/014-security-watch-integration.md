@@ -25,7 +25,8 @@ wide events ([CORE-011](011-wire-protocol-v2.md) d6).
 ## Decision
 
 1. **A built-in Integration, `security_watch`, off unless the host's config enables it.** It sits
-   beside `zfs`, is read-only and declares no command. Watchers are switches in its `[security_watch]`
+   beside `zfs`, is read-only and declares no command of its own; reading state brings the read-only
+   `security_watch_refresh`, as zfs gets `zfs_refresh`. Watchers are switches in its `[security_watch]`
    table, set by `init` or by hand.
 2. **Every event carries a rating, 1 to 10, computed on the box.** 1 is passive and matters in
    volume; 5 is unusual; 7 needs a look; 10 means someone is in. The scale is part of the public
