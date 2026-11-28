@@ -20,8 +20,8 @@ def _integrations() -> set[str]:
     return {alias.name.split('.')[1] for node in imports for alias in node.names}
 
 
-def _kernel_files() -> set[Path]:
-    """Every Python file outside the Integrations (CORE-000: the kernel is the rest)."""
+def _agent_files() -> set[Path]:
+    """Every Python file outside the Integrations: the kernel plus the Tooling."""
     integrations = _integrations()
     files = {
         p.relative_to(PACKAGE)
@@ -33,11 +33,11 @@ def _kernel_files() -> set[Path]:
 
 def _integration_files() -> int:
     files = [p for p in PACKAGE.rglob('*.py') if '__pycache__' not in p.parts]
-    return len(files) - len(_kernel_files())
+    return len(files) - len(_agent_files())
 
 
-def _runtime_files() -> set[Path]:
-    """The kernel files the running agent loads, asked of a fresh interpreter."""
+def _kernel_files() -> set[Path]:
+    """The kernel (CORE-000): what the running agent loads, asked of a fresh interpreter."""
     script = (
         'import importlib, pkgutil, sys, stormpulse.agent as agent\n'
         'for m in pkgutil.iter_modules(agent.__path__):\n'
@@ -55,7 +55,7 @@ def _runtime_files() -> set[Path]:
     ).stdout.split()
     return {
         Path(file).resolve().relative_to(PACKAGE) for file in loaded
-    } & _kernel_files()
+    } & _agent_files()
 
 
 def _fitness_functions() -> int:
@@ -69,8 +69,8 @@ def test_the_badges_match_the_tree() -> None:
         'project'
     ]
     counts = {
-        'runtime_files': len(_runtime_files()),
-        'CLI_and_setup_files': len(_kernel_files() - _runtime_files()),
+        'runtime_files': len(_kernel_files()),
+        'CLI_and_setup_files': len(_agent_files() - _kernel_files()),
         'integrations': len(_integrations()),
         'integration_files': _integration_files(),
         'fitness_functions': _fitness_functions(),
@@ -88,6 +88,6 @@ def test_the_integration_table_lists_every_integration_and_no_other() -> None:
 
 
 def test_the_agent_loads_no_cli_or_setup_code() -> None:
-    runtime = {path.parts[0] for path in _runtime_files()}
+    runtime = {path.parts[0] for path in _kernel_files()}
     assert 'agent' in runtime
     assert not runtime & {'cli', 'init', 'wizard'}

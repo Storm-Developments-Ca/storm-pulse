@@ -40,13 +40,20 @@ is not.
 _Avoid_: operator (the person running a node), owner.
 
 **Kernel**:
-Everything in the agent that is not an Integration: Foundation, Framework, the Core
-Features and Entry. It does the work every install shares (connect, prove identity,
-dispatch commands, ship metrics and logs, run jobs) and names no Integration; it
-iterates whatever registered itself. "Storm Pulse is a kernel with Integrations
-plugged in" is the one-sentence architecture (CORE-000, wiki Architecture page).
+The part of the agent that runs on the node and is not an Integration: what the
+running agent loads from Foundation, Framework, the Core Features and `agent/`. It
+does the work every install shares (connect, prove identity, dispatch commands, ship
+metrics and logs, run jobs) and names no Integration; it iterates whatever registered
+itself. "Storm Pulse is a kernel with Integrations plugged in" is the one-sentence
+architecture (CORE-000, wiki Architecture page).
 _Avoid_: core alone (ambiguous with Core Feature), the agent (that is the whole
-program, Integrations included).
+program, Integrations and Tooling included).
+
+**Tooling**:
+The command line and the setup framework: `cli/`, `init/`, `wizard/`, each Feature's
+`init` step and `status.py`. A person runs it; the running agent never loads it.
+Neither kernel nor Integration (CORE-000, amended 2026-11-28).
+_Avoid_: CLI alone (setup is not a command), installer, scripts.
 
 **Feature**:
 A capability surface in the CORE-000 import model: a module or subpackage in the

@@ -15,7 +15,9 @@ table missed it), so verify it against `.importlinter`, its enforced mirror.
 
 **Status:** Accepted 2026-05-22. Amended 2026-09-29, maintainer-ruled: the
 Features layer is named as its two kinds, Core Features and Integrations, and the
-kernel is defined. No import rule changed.
+kernel is defined. No import rule changed. Amended 2026-11-28 (seal pending): the
+kernel is narrowed to what the running agent loads, and the command line and the
+setup framework are named Tooling. No import rule changed.
 
 ## Context
 
@@ -51,7 +53,18 @@ not import sibling Features.
 | **Features: Integrations** | `garage/`, `caddy/`, `rclone/` | Foundation, Framework; not sibling Features |
 | **Entry** | `agent/`, `cli/`, `__main__.py` | any layer |
 
-**The kernel is every row but the Integrations.** A Core Feature is wired by
+**~~The kernel is every row but the Integrations.~~ The kernel is what the
+running agent loads, Integrations aside** (amended 2026-11-28): Foundation, the
+runtime half of Framework (`commands/`, `auth.py`, `integrations/`), the Core
+Features and `agent/`. The command line (`cli/`, `__main__.py`) and the setup
+framework (`init/`, `wizard/`, each Feature's `init` step, `status.py`) are
+**Tooling**: a person runs them, and the agent never imports them. The line is
+measured, not listed: `tests/test_readme_counts.py` loads the agent in a fresh
+interpreter and fails if it pulls in `cli/`, `init/` or `wizard/`. On 2026-11-28
+that was 78 kernel files and 50 Tooling files; the old definition called all 128
+the kernel, two-thirds of the package.
+
+A Core Feature is wired by
 name from `agent/` and every install carries it. An Integration is reached only
 through the contract registry, and adding one adds a package, not kernel code.
 The two rows share one import rule, so `.importlinter` holds them as one layer.
