@@ -88,7 +88,9 @@ class SecurityWatchStateReader:
                 self._boot(config, _hour_of(now))
             records = self._read_new()
             for record in records:
-                self._take(record, config, send=True, before=self._cursor)
+                login = self._count(record, config)
+                if login and (seq := emit_accepted(login)) is not None:
+                    self._unacked.append((self._cursor, seq))
                 self._cursor = record.cursor
             self._roll_to(_hour_of(now))
             self._save()
@@ -114,7 +116,7 @@ class SecurityWatchStateReader:
         seen = [r.cursor for r in replay]
         if self._cursor in seen:
             for record in replay[: seen.index(self._cursor) + 1]:
-                self._take(record, config, send=False)
+                self._count(record, config)
 
     def _read_new(self) -> list[Record]:
         """After the cursor; from the top of the hour when there is none, or when
@@ -130,27 +132,23 @@ class SecurityWatchStateReader:
             self._hour = _Hour(self._hour.started)  # the hour is re-read whole
         return records
 
-    def _take(
-        self,
-        record: Record,
-        config: SecurityWatchConfig,
-        *,
-        send: bool,
-        before: str | None = None,
-    ) -> None:
-        """Every login is sent, whatever its hour; only the open hour counts it."""
+    def _count(
+        self, record: Record, config: SecurityWatchConfig
+    ) -> AcceptedLogin | None:
+        """Count the record in the open hour if it falls there; the login it holds,
+        whatever its hour, so the caller can send it."""
         assert self._hour is not None
         written = _hour_of(record.realtime_seconds)
         self._roll_to(written)
         counted = written == self._hour.started
         match parse_line(record.line, config.known_ips):
             case AcceptedLogin() as login:
-                if send and (seq := emit_accepted(login)) is not None:
-                    self._unacked.append((before, seq))
                 if counted:
                     self._hour.accepted += 1
+                return login
             case AuthFailure() as failure if counted:
-                self._hour.failed.observe((failure,))
+                self._hour.failed.observe(failure)
+        return None
 
     def _save(self) -> None:
         """Store the read position, held back to before the oldest unacked login.

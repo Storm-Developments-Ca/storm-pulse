@@ -8,7 +8,6 @@ import ipaddress
 import json
 import re
 from collections import Counter
-from collections.abc import Iterable
 from dataclasses import dataclass
 
 from stormpulse.security_watch.config import Address
@@ -57,13 +56,6 @@ class AuthFailure:
 
     connection: Connection
     user: str
-
-
-@dataclass(frozen=True, slots=True)
-class SshdBatch:
-    accepted: tuple[AcceptedLogin, ...]
-    failures: tuple[AuthFailure, ...]
-    skipped: int
 
 
 def _address(text: str) -> tuple[str, Address | None]:
@@ -127,22 +119,6 @@ def parse_line(
     return None
 
 
-def read_records(lines: Iterable[str], known_ips: frozenset[Address]) -> SshdBatch:
-    """``parse_line`` over many records; whatever it cannot read is ``skipped``."""
-    accepted: list[AcceptedLogin] = []
-    failures: list[AuthFailure] = []
-    skipped = 0
-    for line in lines:
-        parsed = parse_line(line, known_ips)
-        if isinstance(parsed, AcceptedLogin):
-            accepted.append(parsed)
-        elif isinstance(parsed, AuthFailure):
-            failures.append(parsed)
-        else:
-            skipped += 1
-    return SshdBatch(tuple(accepted), tuple(failures), skipped)
-
-
 class FailedAttempts:
     """Failed connections in one window: a connection counts once however
     many lines it logs. Addresses stay in memory; only their count is read out."""
@@ -150,9 +126,8 @@ class FailedAttempts:
     def __init__(self) -> None:
         self._user_by_connection: dict[Connection, str] = {}
 
-    def observe(self, failures: Iterable[AuthFailure]) -> None:
-        for failure in failures:
-            self._user_by_connection.setdefault(failure.connection, failure.user)
+    def observe(self, failure: AuthFailure) -> None:
+        self._user_by_connection.setdefault(failure.connection, failure.user)
 
     @property
     def attempts(self) -> int:
