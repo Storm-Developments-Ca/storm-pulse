@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A log group with nothing to ship says so once an hour.** When a read reaches
+  its source and finds nothing new, or nothing the group's filter keeps, the
+  agent sends one empty `log.batch` (`lines: []`, `dropped: 0`) per hour for that
+  group. Until now an idle source sent nothing, so the control plane could not
+  tell a quiet service from a pipeline that had stopped. A read that fails (the
+  file is gone, `journalctl` or `docker logs` cannot run or exits non-zero, the
+  follow process is down) sends no beat, so silence still means the stream is
+  not being read. The beat carries no read range and moves no checkpoint. Empty
+  batches were already valid on the wire, so the contract digest does not move.
+  `stormpulse investigate logs-pipeline` reads a group that shipped only beats as
+  a quiet source. A removed unit whose journal still answers reads as quiet, not
+  dead: the beat reports the log source, never the service.
+
 - **The agent reports a node's installed packages, and again whenever dpkg
   changes.** A new agent-sent message, `inventory.packages`, carries the node's
   release codename and every installed dpkg package folded to its source package
@@ -42,6 +55,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A failing `journalctl` read could be reported as an empty one.** The journald
+  tailer kills `journalctl` after every read, and a kill that landed before the
+  exit was collected replaced a non-zero status with the kill's own, so that
+  failure went unlogged. The tailer now takes the exit status when the output
+  ends, before the kill.
 - **Presigned S3 requests reach the access log.** Garage writes `(key ...)` on a
   request line only when the key came in the `Authorization` header, so a
   presigned request's line names no key and the `garage_s3` parser dropped it

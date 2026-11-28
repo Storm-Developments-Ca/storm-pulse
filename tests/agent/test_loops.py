@@ -18,7 +18,7 @@ from stormpulse.garage.state_reader import GarageStateReader
 from stormpulse.integrations import Freshness
 from stormpulse.logging.positions import LogPositionStore
 from stormpulse.logging.receipt import Receipt
-from stormpulse.logging.shipper import LogShipper
+from stormpulse.logging.shipper import IDLE_BEAT_SECONDS, LogShipper
 from stormpulse.logging.tailer import LogTailer
 from stormpulse.protocol import MetricsPayload
 from tests.helpers import (
@@ -563,3 +563,34 @@ async def test_log_loop_reads_nothing_while_the_groups_batch_is_in_flight(
     finally:
         store.close()
     ws.send.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_log_loop_sends_an_idle_beat_untracked(
+    agent: Agent, shutdown: asyncio.Event, tmp_path: Path
+) -> None:
+    """A due beat ships as an empty ``log.batch`` and holds nothing pending."""
+    log, group = _pulse_log_group(tmp_path)
+    log.write_text("")
+    store = LogPositionStore(tmp_path / "pos.db")
+    shipper = LogShipper(group, LogTailer(group, store))
+    shipper._last_batch -= IDLE_BEAT_SECONDS
+    agent.shippers["pulse"] = shipper
+    ws = AsyncMock()
+    sent: list[str] = []
+    ws.send = AsyncMock(side_effect=lambda msg: sent.append(msg))
+
+    async def stop_soon() -> None:
+        await asyncio.sleep(0.05)
+        shutdown.set()
+
+    try:
+        await asyncio.gather(
+            loops.log_loop(agent, ws, "pulse", lambda: None), stop_soon()
+        )
+    finally:
+        store.close()
+    assert len(sent) == 1
+    payload = json.loads(sent[0])["payload"]
+    assert (payload["group"], payload["lines"], payload["dropped"]) == ("pulse", [], 0)
+    assert len(agent.pending_batches) == 0

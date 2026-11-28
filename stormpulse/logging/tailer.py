@@ -70,6 +70,8 @@ class LogTailer:
     def __init__(self, group: LogGroupConfig, position_store: LogPositionStore) -> None:
         self._group = group
         self._store = position_store
+        # Whether the last read reached its source: an empty read is idle only then.
+        self.read_ok = False
 
     def _receipt(
         self, generation: FileGeneration | None, start: int, end: int
@@ -103,10 +105,13 @@ class LogTailer:
                 end = f.tell()
                 generation = _generation(f.fileno(), st.st_ino, end)
         except FileNotFoundError:
+            self.read_ok = False
             return ([], self._receipt(None, 0, 0))
         except OSError as exc:
             logger.warning("Failed reading %s: %s", path, exc)
+            self.read_ok = False
             return ([], self._receipt(None, start, start))
+        self.read_ok = True
         return (lines, self._receipt(generation, start, end))
 
     def _resume_point(self, fd: int, st: os.stat_result) -> int:
@@ -190,6 +195,8 @@ class JournaldTailer:
     def __init__(self, group: LogGroupConfig, position_store: LogPositionStore) -> None:
         self._group = group
         self._store = position_store
+        # As LogTailer.read_ok: False once any journalctl of the last read failed.
+        self.read_ok = False
 
     def _argv(self, args: list[str]) -> list[str]:
         return [
@@ -226,6 +233,7 @@ class JournaldTailer:
         deadline's, keeps what was read: the receipt ends at the last record taken."""
         proc = self._spawn(args)
         if proc is None:
+            self.read_ok = False
             return []
         timed_out = threading.Event()
 
@@ -243,10 +251,18 @@ class JournaldTailer:
                     records.append(line.rstrip("\n"))
                 if len(records) >= limit:
                     break
+            else:
+                # EOF: journalctl is exiting on its own. Take its real status
+                # before the kill below can replace it with ours.
+                try:
+                    proc.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    pass
             killer.cancel()
             proc.kill()  # the rest of the backlog is the next read's; a no-op once exited
             error = proc.stderr.readline().strip()[:200]
         if timed_out.is_set():
+            self.read_ok = False
             logger.warning(
                 "journalctl timed out for group %s after %d record(s)",
                 self._group.name,
@@ -259,6 +275,7 @@ class JournaldTailer:
                 proc.returncode,
                 error,
             )
+            self.read_ok = False
             return []
         return records
 
@@ -293,6 +310,7 @@ class JournaldTailer:
         intervals; ``--lines`` with ``--after-cursor`` would keep the NEWEST n and
         drop the oldest. With no cursor yet, seed from the newest record, ship nothing.
         """
+        self.read_ok = True  # until a journalctl below fails
         stored = self._store.get_cursor(self._group.name)
         if stored is None:
             self._seed()

@@ -13,7 +13,7 @@ from stormpulse.config import LogGroupConfig
 from stormpulse.logging.docker_tailer import DockerTailer
 from stormpulse.logging.positions import LogPositionStore
 from stormpulse.logging.receipt import FileGeneration, Receipt
-from stormpulse.logging.shipper import LogShipper
+from stormpulse.logging.shipper import IDLE_BEAT_SECONDS, LogShipper
 from stormpulse.logging.tailer import LogTailer
 
 
@@ -443,3 +443,52 @@ def test_a_batch_says_whether_its_read_filled_the_cap(tmp_path: Path) -> None:
     rest = shipper.collect_batch()
     assert rest is not None and not rest.more
     store.close()
+
+
+def _idle_shipper(tmp_path: Path, store: LogPositionStore) -> LogShipper:
+    """A shipper over an empty file, its beat already due."""
+    log = tmp_path / "t.log"
+    log.touch()
+    group = _make_group(log)
+    shipper = LogShipper(group, LogTailer(group, store))
+    shipper._last_batch -= IDLE_BEAT_SECONDS
+    return shipper
+
+
+def test_an_idle_source_beats_once_an_interval(
+    tmp_path: Path, store: LogPositionStore
+) -> None:
+    shipper = _idle_shipper(tmp_path, store)
+    beat = shipper.collect_batch()
+    assert beat is not None and beat.idle
+    assert (beat.lines, beat.dropped, beat.more) == ([], 0, False)
+    assert shipper.collect_batch() is None, "the next beat waits its interval"
+
+
+def test_a_source_that_cannot_be_read_never_beats(
+    tmp_path: Path, store: LogPositionStore
+) -> None:
+    shipper = _idle_shipper(tmp_path, store)
+    (tmp_path / "t.log").unlink()
+    assert shipper.collect_batch() is None
+
+
+def test_a_wholly_filtered_read_beats_when_due(
+    tmp_path: Path, store: LogPositionStore
+) -> None:
+    shipper, filtered_end = _filtered_then_needle(tmp_path, store)
+    shipper._last_batch -= IDLE_BEAT_SECONDS
+    beat = shipper.collect_batch(pending=())
+    assert beat is not None and beat.idle
+    assert store.get("test")[0] == filtered_end
+
+
+def test_a_real_batch_restarts_the_beat_clock(
+    tmp_path: Path, store: LogPositionStore
+) -> None:
+    shipper = _idle_shipper(tmp_path, store)
+    (tmp_path / "t.log").write_text(_stormpulse_line("hello") + "\n")
+    batch = shipper.collect_batch()
+    assert batch is not None and not batch.idle
+    shipper.confirm(batch.receipt)
+    assert shipper.collect_batch() is None

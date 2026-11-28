@@ -42,6 +42,12 @@ def judge_group_health(  # skylos: ignore[SKY-C304,SKY-L028] one return per verd
             evidence=f"{len(batches)} batches, {shipped} lines shipped, "
             f"{dropped} dropped.",
         )
+    if dropped == 0:
+        return SuspectReport(
+            suspect=suspect,
+            verdict=Verdict.CLEARED,
+            evidence=f"{len(batches)} idle beats, nothing to ship (quiet source).",
+        )
     if raw_sample is None:
         return SuspectReport(
             suspect=suspect,

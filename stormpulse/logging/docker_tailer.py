@@ -132,6 +132,8 @@ class DockerTailer:
     def __init__(self, group: LogGroupConfig, position_store: LogPositionStore) -> None:
         self._group = group
         self._store = position_store
+        # As LogTailer.read_ok: False when ``docker logs`` could not run or failed.
+        self.read_ok = False
 
     def read_new_lines(
         self,
@@ -146,6 +148,7 @@ class DockerTailer:
         Never raises: every failure to run collapses to an empty batch.
         """
         from_ts = _docker_from_ts(self._group, self._store)
+        self.read_ok = True  # until _run_logs fails
         return _docker_batch(self._group, from_ts, self._run_logs(from_ts), max_lines)
 
     def _run_logs(self, from_ts: str) -> list[str]:
@@ -174,9 +177,11 @@ class DockerTailer:
                 self._group.name,
                 self._group.docker_binary,
             )
+            self.read_ok = False
             return []
         except subprocess.TimeoutExpired:
             logger.warning("docker logs timed out for group %s", self._group.name)
+            self.read_ok = False
             return []
 
         if result.returncode != 0:
@@ -186,6 +191,7 @@ class DockerTailer:
                 result.returncode,
                 result.stderr.strip()[:200],
             )
+            self.read_ok = False
             return []
         return result.stdout.splitlines() + result.stderr.splitlines()
 
@@ -242,6 +248,8 @@ class StreamingDockerTailer:
         self._lock = threading.Lock()
         # Seed so the first ever call attempts a spawn (won't be throttled).
         self._last_respawn_attempt: float = float("-inf")
+        # As LogTailer.read_ok: the follow process was running for the last read.
+        self.read_ok = False
         # The drain window tracks ship_interval, just under it, so a busy drain
         # returns before the next tick (a fixed 9s pinned a 2s feed at ~9-11s).
         self._read_timeout = max(
@@ -263,6 +271,7 @@ class StreamingDockerTailer:
             if pending is not None and self._lost(pending):
                 self._rewind()
             running = self._ensure_running()  # a respawn resets _stream_ts first
+            self.read_ok = running
             from_ts = self._stream_ts or _docker_from_ts(self._group, self._store)
         # Only this worker spawns or drains, so nothing respawns while unlocked.
         raw_lines = self._drain_lines(max_lines) if running else []

@@ -198,7 +198,8 @@ async def _ship_one(
         to_position=batch.to_position,
     )
     envelope = make(agent.config.agent.id, log_batch)
-    agent.pending_batches.add(batch_id, batch.receipt)
+    if not batch.idle:
+        agent.pending_batches.add(batch_id, batch.receipt)
     await outbox.send(ws, envelope)
     # INFO + duration_ms while shipping is being proven out; drop to
     # debug once steady.

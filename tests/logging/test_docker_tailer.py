@@ -350,3 +350,29 @@ def test_confirm_refuses_a_range_no_docker_read_issues(
 
     assert not tailer.confirm_shipped(Receipt("web", "web", None, start, end))
     assert store.get_docker_ts("web") == "2026-04-15T13:00:00.000000Z"
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        {"side_effect": FileNotFoundError},
+        {"side_effect": subprocess.TimeoutExpired(cmd="docker", timeout=30)},
+        {"return_value": _mk_result(stderr="No such container: web", rc=1)},
+    ],
+)
+def test_read_ok_says_whether_docker_logs_ran(
+    tmp_path: Path, failure: dict[str, object]
+) -> None:
+    store = LogPositionStore(tmp_path / "pos.db")
+    store.set_docker_ts("web", "web", "2026-04-15T13:00:00.000000Z")
+    tailer = DockerTailer(_make_docker_group(), store)
+    try:
+        with patch("stormpulse.logging.docker_tailer.subprocess.run") as run:
+            run.return_value = _mk_result()
+            assert tailer.read_new_lines(max_lines=10)[0] == []
+        assert tailer.read_ok is True, "a container with nothing new is idle"
+        with patch("stormpulse.logging.docker_tailer.subprocess.run", **failure):
+            tailer.read_new_lines(max_lines=10)
+        assert tailer.read_ok is False
+    finally:
+        store.close()

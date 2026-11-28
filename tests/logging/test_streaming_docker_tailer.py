@@ -577,3 +577,21 @@ def test_read_new_lines_never_raises(tmp_path: Path) -> None:
         os.close(r)
     assert lines == []
     store.close()
+
+
+def test_read_ok_says_whether_the_follow_process_was_running(tmp_path: Path) -> None:
+    store = LogPositionStore(tmp_path / "pos.db")
+    store.set_docker_ts("web", "web", "2026-04-15T13:00:00.000000Z")
+    tailer = StreamingDockerTailer(_make_docker_group(), store)
+    try:
+        with patch(
+            "stormpulse.logging.docker_tailer.subprocess.Popen",
+            side_effect=FileNotFoundError,
+        ):
+            tailer.read_new_lines(10)
+        assert tailer.read_ok is False
+        with patch.object(tailer, "_ensure_running", return_value=True):
+            tailer.read_new_lines(10)
+        assert tailer.read_ok is True
+    finally:
+        store.close()

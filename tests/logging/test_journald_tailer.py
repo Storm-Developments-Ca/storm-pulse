@@ -69,14 +69,15 @@ class _FakeProc:
                 return
             self.pulled += 1
             yield record + "\n"
-        self.returncode = self._rc
+        # EOF with the exit not yet collected: only wait() or kill() sets the status.
 
     def poll(self) -> int | None:
         return self.returncode
 
     def kill(self) -> None:
         self.killed = True
-        self.returncode = -9
+        if self.returncode is None:  # as Popen: a no-op on the status once exited
+            self.returncode = -9
 
     def wait(self, timeout: float | None = None) -> int:
         if self.returncode is None:
@@ -293,3 +294,24 @@ def test_confirm_shipped_refuses_another_groups_or_units_cursor(tmp_path: Path) 
         Receipt("guard", "other.service", None, "", "s=1;i=11")
     )
     assert store.get_cursor("guard") == "s=1;i=9"
+
+
+def test_read_ok_says_whether_journalctl_answered(tmp_path: Path) -> None:
+    store = LogPositionStore(tmp_path / "pos.db")
+    store.set_cursor("guard", "example.service", "s=1;i=9")
+    tailer = JournaldTailer(_make_group(), store)
+
+    with _popen():
+        assert tailer.read_new_lines(10)[0] == []
+    assert tailer.read_ok is True, "an empty journal read is idle"
+    with _popen(stderr="No such unit", rc=1):
+        tailer.read_new_lines(10)
+    assert tailer.read_ok is False
+    with _popen():
+        tailer.read_new_lines(10)
+    assert tailer.read_ok is True
+    with patch(
+        "stormpulse.logging.tailer.subprocess.Popen", side_effect=FileNotFoundError
+    ):
+        tailer.read_new_lines(10)
+    assert tailer.read_ok is False

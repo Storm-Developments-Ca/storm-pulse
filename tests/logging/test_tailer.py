@@ -454,3 +454,20 @@ def test_a_missing_file_reads_nothing_without_a_warning(
     assert lines == []
     assert receipt.generation is None
     assert caplog.records == []
+
+
+def test_read_ok_says_whether_the_file_was_reached(tmp_path: Path) -> None:
+    store = LogPositionStore(tmp_path / "pos.db")
+    log = tmp_path / "t.log"
+    tailer = LogTailer(_make_group(log), store)
+    try:
+        tailer.read_new_lines(10)
+        assert tailer.read_ok is False, "a missing file is not an idle one"
+        log.touch()
+        tailer.read_new_lines(10)
+        assert tailer.read_ok is True
+        log.unlink()
+        tailer.read_new_lines(10)
+        assert tailer.read_ok is False
+    finally:
+        store.close()

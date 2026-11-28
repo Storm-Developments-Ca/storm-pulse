@@ -376,6 +376,14 @@ class TestLogsPipelineJudge:
         assert report.verdict is Verdict.CLEARED
         assert "suppressed-by-design" in report.evidence
 
+    def test_idle_beats_alone_are_a_quiet_source(self) -> None:
+        batches = [ShippedBatch("zfs-zed", 0, 0, 1)] * 3
+        report = judge_group_health(
+            "zfs-zed", "journald", batches, None, lambda _line: None
+        )
+        assert report.verdict is Verdict.CLEARED
+        assert "3 idle beats" in report.evidence
+
     def test_healthy_group_cleared(self) -> None:
         batches = [ShippedBatch("caddy", 3, 0, 1)]
         report = judge_group_health(
