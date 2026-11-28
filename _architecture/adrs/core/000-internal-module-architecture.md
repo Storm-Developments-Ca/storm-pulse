@@ -15,7 +15,7 @@ table missed it), so verify it against `.importlinter`, its enforced mirror.
 
 **Status:** Accepted 2026-05-22. Amended 2026-09-29, maintainer-ruled: the
 Features layer is named as its two kinds, Core Features and Integrations, and the
-kernel is defined. No import rule changed. Amended 2026-11-28 (seal pending): the
+kernel is defined. No import rule changed. Amended 2026-11-28 (sealed `4503c8a`): the
 kernel is narrowed to what the running agent loads, and the command line and the
 setup framework are named Tooling. No import rule changed.
 
