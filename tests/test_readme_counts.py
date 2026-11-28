@@ -2,6 +2,8 @@
 
 import ast
 import re
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -18,13 +20,42 @@ def _integrations() -> set[str]:
     return {alias.name.split('.')[1] for node in imports for alias in node.names}
 
 
-def _files(*, kernel: bool) -> int:
-    """Python files in the kernel, or in the Integrations (CORE-000: the kernel is the rest)."""
+def _kernel_files() -> set[Path]:
+    """Every Python file outside the Integrations (CORE-000: the kernel is the rest)."""
     integrations = _integrations()
+    files = {
+        p.relative_to(PACKAGE)
+        for p in PACKAGE.rglob('*.py')
+        if '__pycache__' not in p.parts
+    }
+    return {p for p in files if p.parts[0] not in integrations}
+
+
+def _integration_files() -> int:
     files = [p for p in PACKAGE.rglob('*.py') if '__pycache__' not in p.parts]
-    return sum(
-        (p.relative_to(PACKAGE).parts[0] in integrations) != kernel for p in files
+    return len(files) - len(_kernel_files())
+
+
+def _runtime_files() -> set[Path]:
+    """The kernel files the running agent loads, asked of a fresh interpreter."""
+    script = (
+        'import importlib, pkgutil, sys, stormpulse.agent as agent\n'
+        'for m in pkgutil.iter_modules(agent.__path__):\n'
+        '    importlib.import_module(f"stormpulse.agent.{m.name}")\n'
+        'for name, module in sys.modules.items():\n'
+        '    if name.startswith("stormpulse") and getattr(module, "__file__", None):\n'
+        '        print(module.__file__)\n'
     )
+    loaded = subprocess.run(
+        [sys.executable, '-c', script],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    return {
+        Path(file).resolve().relative_to(PACKAGE) for file in loaded
+    } & _kernel_files()
 
 
 def _fitness_functions() -> int:
@@ -38,9 +69,10 @@ def test_the_badges_match_the_tree() -> None:
         'project'
     ]
     counts = {
-        'kernel_files': _files(kernel=True),
+        'runtime_files': len(_runtime_files()),
+        'CLI_and_setup_files': len(_kernel_files() - _runtime_files()),
         'integrations': len(_integrations()),
-        'integration_files': _files(kernel=False),
+        'integration_files': _integration_files(),
         'fitness_functions': _fitness_functions(),
         'dependencies': len(project['dependencies']),
     }
@@ -55,7 +87,7 @@ def test_the_integration_table_lists_every_integration_and_no_other() -> None:
     assert rows == _integrations()
 
 
-def test_every_file_is_kernel_or_integration() -> None:
-    files = [p for p in PACKAGE.rglob('*.py') if '__pycache__' not in p.parts]
-    assert _files(kernel=True) + _files(kernel=False) == len(files)
-    assert _files(kernel=False) > 0
+def test_the_agent_loads_no_cli_or_setup_code() -> None:
+    runtime = {path.parts[0] for path in _runtime_files()}
+    assert 'agent' in runtime
+    assert not runtime & {'cli', 'init', 'wizard'}
