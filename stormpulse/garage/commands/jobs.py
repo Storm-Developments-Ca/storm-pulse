@@ -10,7 +10,7 @@ from stormpulse.garage.commands.params import (
     KEY_ID_PATTERN,
     KEY_NAME_PATTERN,
     bucket_id_param,
-    bucket_name_param,
+    existing_bucket_name_param,
     key_id_param,
     local_alias_param,
     s3_credential_params,
@@ -650,7 +650,7 @@ def build_job_specs(config: GarageConfig) -> dict[str, CommandSpec]:
             result=ClearBucketResult,
             handler=lambda params: make_clear_bucket_handler(config, params),
             params={
-                "bucket_name": bucket_name_param(
+                "bucket_name": existing_bucket_name_param(
                     "Bucket to clear (customer-secret mode)"
                 ),
                 "bucket_id": bucket_id_param(
@@ -712,7 +712,7 @@ def build_job_specs(config: GarageConfig) -> dict[str, CommandSpec]:
             result=WalkBucketStatsResult,
             handler=make_walk_bucket_stats_handler,
             params={
-                "bucket_name": bucket_name_param(
+                "bucket_name": existing_bucket_name_param(
                     "Bucket to walk (local alias = display_name)"
                 ),
                 **s3_credential_params("Customer S3 access key ID (any tier)"),

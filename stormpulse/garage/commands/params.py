@@ -12,6 +12,10 @@ from stormpulse.config import ParamDef
 # 3-63 chars, lowercase alphanumeric + hyphens, alphanumeric at both ends.
 # No underscores at all (see provision_bucket.py's throwaway-alias comment).
 BUCKET_NAME_PATTERN = r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]"
+# A bucket that already exists may have been made over S3. This is the length,
+# alphabet and ends of Garage's own is_valid_bucket_name, dots included; what
+# Garage refuses beyond that (an IP address, xn--, -s3alias) cannot exist.
+EXISTING_BUCKET_NAME_PATTERN = r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]"
 # Garage bucket UUID: full form is 64 hex, the CLI also accepts a 16-char
 # prefix. The dashboard sends the full form from garage_state. Match both.
 BUCKET_ID_PATTERN = r"[a-f0-9]{16,64}"
@@ -56,12 +60,22 @@ def bucket_id_param(description: str) -> ParamDef:
     )
 
 
+def existing_bucket_name_param(description: str) -> ParamDef:
+    """A required param naming a bucket that already exists: dots allowed."""
+    return ParamDef(
+        placeholder="bucket_name",
+        default=None,
+        pattern=EXISTING_BUCKET_NAME_PATTERN,
+        description=description,
+    )
+
+
 def local_alias_param(description: str) -> ParamDef:
-    """A required local-alias param (bucket-name shaped, key-scoped)."""
+    """A required local-alias param: an existing bucket's name, key-scoped."""
     return ParamDef(
         placeholder="local_alias",
         default=None,
-        pattern=BUCKET_NAME_PATTERN,
+        pattern=EXISTING_BUCKET_NAME_PATTERN,
         description=description,
     )
 

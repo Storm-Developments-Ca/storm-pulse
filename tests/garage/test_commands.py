@@ -285,6 +285,31 @@ class TestBuildGarageCommands:
                 f"pattern should accept {good!r}"
             )
 
+    def test_an_existing_bucket_may_carry_dots(self) -> None:
+        """A bucket made over S3 can have dots in its name; a key, a clear and
+        a walk must still reach it. Creating one stays S3-strict."""
+        import re
+
+        cmds = build_garage_specs(_make_config())
+        for cmd_name, param in (
+            ("garage_provision_additional_key", "local_alias"),
+            ("garage_rotate_customer_key", "local_alias"),
+            ("garage_detach_account_key", "local_alias"),
+            ("garage_attach_account_key", "local_alias"),
+            ("garage_bucket_clear", "bucket_name"),
+            ("garage_walk_bucket_stats", "bucket_name"),
+        ):
+            pattern = cmds[cmd_name].params[param].pattern
+            assert pattern is not None
+            # "a..b" is a name Garage accepts, so the agent must reach it.
+            for good in ("my.dotted.bucket", "media", "a.b", "a..b", "a" * 63):
+                assert re.fullmatch(pattern, good), f"{cmd_name} refuses {good!r}"
+            for bad in (".ab", "ab.", "Ab.c", "-a.b", "a_b.c", "a/b", "ab", "a" * 64):
+                assert not re.fullmatch(pattern, bad), f"{cmd_name} takes {bad!r}"
+        create = cmds["garage_bucket_create"].params["bucket_name"].pattern
+        assert create is not None
+        assert not re.fullmatch(create, "my.dotted.bucket")
+
     def test_bucket_id_pattern_accepts_full_and_truncated_garage_uuids(self) -> None:
         """``bucket_id`` is a Garage UUID: 64 hex chars, or the CLI's 16-char prefix.
 
