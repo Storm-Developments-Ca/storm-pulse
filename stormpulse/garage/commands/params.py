@@ -12,9 +12,10 @@ from stormpulse.config import ParamDef
 # 3-63 chars, lowercase alphanumeric + hyphens, alphanumeric at both ends.
 # No underscores at all (see provision_bucket.py's throwaway-alias comment).
 BUCKET_NAME_PATTERN = r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]"
-# A bucket that already exists may have been made over S3, where Garage
-# accepts dots. Never two in a row: the name sits in a URL path.
-EXISTING_BUCKET_NAME_PATTERN = r"(?!.*\.\.)[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]"
+# A bucket that already exists may have been made over S3. This is the length,
+# alphabet and ends of Garage's own is_valid_bucket_name, dots included; what
+# Garage refuses beyond that (an IP address, xn--, -s3alias) cannot exist.
+EXISTING_BUCKET_NAME_PATTERN = r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]"
 # Garage bucket UUID: full form is 64 hex, the CLI also accepts a 16-char
 # prefix. The dashboard sends the full form from garage_state. Match both.
 BUCKET_ID_PATTERN = r"[a-f0-9]{16,64}"

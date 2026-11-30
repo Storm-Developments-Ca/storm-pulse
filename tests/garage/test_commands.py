@@ -301,9 +301,10 @@ class TestBuildGarageCommands:
         ):
             pattern = cmds[cmd_name].params[param].pattern
             assert pattern is not None
-            for good in ("my.dotted.bucket", "media", "a.b"):
+            # "a..b" is a name Garage accepts, so the agent must reach it.
+            for good in ("my.dotted.bucket", "media", "a.b", "a..b", "a" * 63):
                 assert re.fullmatch(pattern, good), f"{cmd_name} refuses {good!r}"
-            for bad in ("a..b", ".ab", "ab.", "Ab.c", "-a.b", "a_b.c", "a" * 64):
+            for bad in (".ab", "ab.", "Ab.c", "-a.b", "a_b.c", "a/b", "ab", "a" * 64):
                 assert not re.fullmatch(pattern, bad), f"{cmd_name} takes {bad!r}"
         create = cmds["garage_bucket_create"].params["bucket_name"].pattern
         assert create is not None
