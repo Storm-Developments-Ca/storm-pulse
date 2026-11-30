@@ -149,7 +149,7 @@
         },
         "local_alias": {
           "max_bytes": null,
-          "pattern": "[a-z0-9][a-z0-9-]{1,61}[a-z0-9]",
+          "pattern": "(?!.*\\.\\.)[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]",
           "schema": null,
           "secret": false,
           "type": "string"
@@ -411,7 +411,7 @@
         },
         "bucket_name": {
           "max_bytes": null,
-          "pattern": "[a-z0-9][a-z0-9-]{1,61}[a-z0-9]",
+          "pattern": "(?!.*\\.\\.)[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]",
           "schema": null,
           "secret": false,
           "type": "string"
@@ -1064,7 +1064,7 @@
         },
         "local_alias": {
           "max_bytes": null,
-          "pattern": "[a-z0-9][a-z0-9-]{1,61}[a-z0-9]",
+          "pattern": "(?!.*\\.\\.)[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]",
           "schema": null,
           "secret": false,
           "type": "string"
@@ -1364,7 +1364,7 @@
         },
         "local_alias": {
           "max_bytes": null,
-          "pattern": "[a-z0-9][a-z0-9-]{1,61}[a-z0-9]",
+          "pattern": "(?!.*\\.\\.)[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]",
           "schema": null,
           "secret": false,
           "type": "string"
@@ -1539,7 +1539,7 @@
         },
         "local_alias": {
           "max_bytes": null,
-          "pattern": "[a-z0-9][a-z0-9-]{1,61}[a-z0-9]",
+          "pattern": "(?!.*\\.\\.)[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]",
           "schema": null,
           "secret": false,
           "type": "string"
@@ -1719,7 +1719,7 @@
         },
         "bucket_name": {
           "max_bytes": null,
-          "pattern": "[a-z0-9][a-z0-9-]{1,61}[a-z0-9]",
+          "pattern": "(?!.*\\.\\.)[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]",
           "schema": null,
           "secret": false,
           "type": "string"
@@ -2073,7 +2073,7 @@
       "result": null
     }
   },
-  "contract_digest": "sha256:48acc9428ae91c64b324067da4b494cb80cd034a5b1e7bb282ac4914f4ce6a55",
+  "contract_digest": "sha256:7616f41f8c10b3b09ecc55b0d46a299846f815c3692989db6e7d82a5daeb9cbf",
   "digest": "sha256:bdd27d99784b1bbfd1f78d9a023b68ef36679f345c1ec533f7ae9c709aa4324b",
   "digest_covers": "integrations",
   "integration_events": {
