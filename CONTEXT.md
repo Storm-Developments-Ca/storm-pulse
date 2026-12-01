@@ -254,17 +254,16 @@ known log signature. In load order:
   4 KB per line. A full batch is followed by the next read on its ACK, so
   a backlog ships at ACK pace, not one batch an interval; a pull group
   with a batch in flight reads nothing until that ACK or the 30 s prune.
-  Signature: INFO `Shipped log.batch ... lines=N
-  dropped=N duration_ms=N`. Two of those numbers mislead if read
-  naively: `duration_ms` pinned near `ship_interval * 0.9` is the
-  streaming tailer's deliberate drain window, not a stall; and
-  `dropped` counts every line the parser returned ``None`` for, which
-  for `garage_s3` includes deliberately suppressed read-only
-  admin-poll noise (the agent's own periodic walk), not just
-  unparseable output. A steady `lines=0 dropped=N` drumbeat therefore
-  needs one decider: compare `docker logs --timestamps <container> |
-  tail` against the group's parser to tell suppressed noise from a
-  real format mismatch.
+  Signature: INFO `Shipped log.batch ... lines=N declined=N
+  dropped=N duration_ms=N`. `duration_ms` pinned near
+  `ship_interval * 0.9` is the streaming tailer's deliberate drain
+  window, not a stall. `declined` counts lines the parser read and
+  leaves out by rule: for `garage_s3`, read-only admin polls (the
+  agent's own periodic walk) and requests naming no key. `dropped`
+  counts lines the parser could not read. A steady `lines=0
+  declined=N dropped=0` drumbeat is a healthy filter on a quiet node;
+  `dropped` rising with `lines=0` is a format mismatch, and `docker
+  logs --timestamps <container> | tail` shows the line.
 - **Jobs** (`JobManager`): long-running commands, max 6 concurrent,
   serialized against the Garage admin API.
 - **Heartbeat**: one tiny send per interval. It is the canary, never

@@ -1,6 +1,7 @@
 """Strict per-format parsers for log lines.
 
-Each parser takes one raw line and returns a parsed dict or ``None``.
+Each parser takes one raw line and returns a parsed dict, ``DECLINED`` for a
+line it read and leaves out by rule, or ``None`` for a line it could not read.
 Regex or structured JSON only - never eval, exec, or interpret content.
 """
 
@@ -9,11 +10,24 @@ from __future__ import annotations
 import json
 import re
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import Any, Final, cast
 
 from stormpulse.logging.s3_op import classify_s3_op, split_bucket_key
 
 MAX_LINE_BYTES = 4096
+
+
+class Declined:
+    """A line the parser read and leaves out by rule; ``None`` is a failed read."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "DECLINED"
+
+
+DECLINED: Final = Declined()
+Parsed = dict[str, Any] | Declined | None
 
 
 def _truncate(line: str, max_bytes: int = MAX_LINE_BYTES) -> tuple[str, bool]:
@@ -84,11 +98,11 @@ def _line_key_id(m: re.Match[str]) -> str:
     return presigned.group(1) if presigned else ""
 
 
-def parse_garage_s3(line: str) -> dict[str, Any] | None:
+def parse_garage_s3(line: str) -> Parsed:
     """Parse a Garage S3 access log line.
 
-    Returns ``None`` for non-matching lines, admin API noise, or
-    anything that doesn't look like a tenant-facing request.
+    ``DECLINED`` for a request naming no key and for a read-only admin
+    poll; ``None`` for a line matching no known Garage shape.
     """
     stripped = _ANSI_ESCAPE_RE.sub("", line.rstrip("\r\n"))
     # Docker source prepends its own timestamp. Strip it only when the
@@ -108,8 +122,10 @@ def parse_garage_s3(line: str) -> dict[str, Any] | None:
         if m is not None:
             status = int(m.group("status"))
     key_id = _line_key_id(m) if m is not None else ""
-    # A line naming no key attributes to no account and is dropped.
-    if m is not None and key_id:
+    # A line naming no key attributes to no account: declined, never shipped.
+    if m is not None and not key_id:
+        return DECLINED
+    if m is not None:
         # The raw path stops here: the operation name and the split segments
         # ride, the query string (a presigned URL's signature) never does.
         path = m.group("path")
@@ -137,13 +153,13 @@ def parse_garage_s3(line: str) -> dict[str, Any] | None:
         }
 
     # Fall back to mutating admin API operations only.
-    # Read-only polls (GetBucketInfo, ListKeys, etc.) are dropped - the
+    # Read-only polls (GetBucketInfo, ListKeys, etc.) are declined - the
     # agent's own garage_refresh generates these every 30s.
     am = _GARAGE_ADMIN_RE.fullmatch(truncated_line)
     if am is not None:
         operation = am.group("operation")
         if operation not in _GARAGE_ADMIN_MUTATIONS:
-            return None
+            return DECLINED
         return {
             "ts": am.group("ts"),
             "level": "info",

@@ -18,13 +18,12 @@ def judge_group_health(  # skylos: ignore[SKY-C304,SKY-L028] one return per verd
     raw_sample: list[str] | None,
     parse: Callable[[str], object | None],
 ) -> SuspectReport:
-    """One log group's verdict from its shipped batches plus, when it looks
-    all-drop, a raw-source sample fed through its own parser.
+    """One log group's verdict from its shipped batches plus, when lines
+    were dropped and none shipped, a raw-source sample fed through its parser.
 
-    The 2026-07-19 lesson this encodes: ``dropped`` counts every line the
-    parser returned None for, which includes deliberately suppressed noise
-    (garage_s3 drops the agent's own read-only admin polls), so a steady
-    lines=0 dropped=N drumbeat is not by itself a broken pipeline.
+    ``declined`` is noise the parser leaves out by rule (garage_s3: the agent's
+    own read-only admin polls, requests naming no key), so lines=0 declined=N
+    is a healthy filter. An agent older than the split counts both as dropped.
     """
     suspect = f"group {group_name}"
     if not batches:
@@ -34,13 +33,14 @@ def judge_group_health(  # skylos: ignore[SKY-C304,SKY-L028] one return per verd
             evidence="No batches shipped in window (quiet source).",
         )
     shipped = sum(b.lines for b in batches)
+    declined = sum(b.declined for b in batches)
     dropped = sum(b.dropped for b in batches)
-    if shipped > 0:
+    if shipped > 0 or dropped == 0:
         return SuspectReport(
             suspect=suspect,
             verdict=Verdict.CLEARED,
             evidence=f"{len(batches)} batches, {shipped} lines shipped, "
-            f"{dropped} dropped.",
+            f"{declined} declined by rule, {dropped} dropped.",
         )
     if raw_sample is None:
         return SuspectReport(
@@ -124,7 +124,10 @@ def run_logs_pipeline(  # skylos: ignore[SKY-Q301,SKY-C304] branch-per-verdict i
         if not group.enabled:
             continue
         group_batches = [b for b in batches if b.group == group.name]
-        all_drop = group_batches and sum(b.lines for b in group_batches) == 0
+        all_drop = (
+            sum(b.dropped for b in group_batches) > 0
+            and sum(b.lines for b in group_batches) == 0
+        )
         raw_sample = _fetch_raw_sample(group) if all_drop else None
         parse = PARSERS.get(group.parser, lambda _line: None)
         reports.append(

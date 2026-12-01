@@ -77,7 +77,7 @@ def _parse_journal_json_line(line: str) -> tuple[datetime | None, str | None]:
 
 _SHIPPED_RE = re.compile(
     r"Shipped log\.batch \S+ group=(?P<group>\S+) lines=(?P<lines>\d+) "
-    r"dropped=(?P<dropped>\d+) duration_ms=(?P<ms>\d+)"
+    r"(?:declined=(?P<declined>\d+) )?dropped=(?P<dropped>\d+) duration_ms=(?P<ms>\d+)"
 )
 
 
@@ -87,6 +87,8 @@ class ShippedBatch:
     lines: int
     dropped: int
     duration_ms: int
+    # 0 on a line from an agent older than the declined/dropped split.
+    declined: int = 0
 
 
 def parse_shipped(messages: list[str]) -> list[ShippedBatch]:
@@ -100,6 +102,7 @@ def parse_shipped(messages: list[str]) -> list[ShippedBatch]:
                     lines=int(m.group("lines")),
                     dropped=int(m.group("dropped")),
                     duration_ms=int(m.group("ms")),
+                    declined=int(m.group("declined") or 0),
                 )
             )
     return batches

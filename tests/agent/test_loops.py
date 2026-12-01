@@ -394,6 +394,45 @@ async def test_log_loop_ships_the_collected_batch_as_the_group_declares_it(
     assert payload["batch_id"] in agent.pending_batches
 
 
+@pytest.mark.asyncio
+async def test_log_loop_journals_declined_apart_and_keeps_it_off_the_wire(
+    agent: Agent,
+    shutdown: asyncio.Event,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Two anonymous requests: the journal says declined=2 dropped=0, and the
+    frame keeps the declared ``log.batch`` shape, so the contract digest holds."""
+    log, group = _pulse_log_group(tmp_path)
+    scanner = (
+        "2026-10-27T19:16:00.000000Z  INFO garage_api_common::generic_server: "
+        "203.0.113.9 (via [::1]:1234) GET /\n"
+    )
+    log.write_text(scanner * 2)
+    group = replace(group, parser="garage_s3")
+    store = LogPositionStore(tmp_path / "pos.db")
+    agent.shippers["pulse"] = LogShipper(group, LogTailer(group, store))
+    ws = AsyncMock()
+    sent: list[str] = []
+    ws.send = AsyncMock(side_effect=lambda msg: sent.append(msg))
+
+    async def stop_soon() -> None:
+        await asyncio.sleep(0.05)
+        shutdown.set()
+
+    try:
+        with caplog.at_level("INFO", logger="stormpulse.agent.loops"):
+            await asyncio.gather(
+                loops.log_loop(agent, ws, "pulse", lambda: None), stop_soon()
+            )
+    finally:
+        store.close()
+    assert "group=pulse lines=0 declined=2 dropped=0 duration_ms=" in caplog.text
+    payload = json.loads(sent[0])["payload"]
+    assert (payload["lines"], payload["dropped"]) == ([], 0)
+    assert "declined" not in payload
+
+
 async def _one_filtered_tick(
     agent: Agent, shutdown: asyncio.Event, tmp_path: Path
 ) -> tuple[Path, LogPositionStore, AsyncMock]:

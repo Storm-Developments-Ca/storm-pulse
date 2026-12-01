@@ -103,6 +103,15 @@ class TestFlapsJudges:
             ShippedBatch(group="garaged", lines=0, dropped=45, duration_ms=4502),
         ]
 
+    def test_parse_shipped_reads_the_declined_count(self) -> None:
+        messages = [
+            "x INFO Shipped log.batch abc group=garaged lines=3 declined=20 "
+            "dropped=1 duration_ms=7",
+        ]
+        assert parse_shipped(messages) == [
+            ShippedBatch("garaged", lines=3, dropped=1, duration_ms=7, declined=20),
+        ]
+
 
 class TestBoxJudges:
     def test_cpu_pressure_from_proc_stat(self) -> None:
@@ -375,6 +384,14 @@ class TestLogsPipelineJudge:
         )
         assert report.verdict is Verdict.CLEARED
         assert "suppressed-by-design" in report.evidence
+
+    def test_all_declined_is_cleared_without_a_sample(self) -> None:
+        batches = [ShippedBatch("garaged", 0, 0, 4502, declined=20)]
+        report = judge_group_health(
+            "garaged", "garage_s3", batches, None, lambda _line: None
+        )
+        assert report.verdict is Verdict.CLEARED
+        assert "20 declined by rule, 0 dropped" in report.evidence
 
     def test_healthy_group_cleared(self) -> None:
         batches = [ShippedBatch("caddy", 3, 0, 1)]

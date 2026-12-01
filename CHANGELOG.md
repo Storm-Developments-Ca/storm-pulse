@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **A log batch counts declined lines apart from dropped ones.** `dropped` used
+  to count every line a parser returned nothing for, so a quiet Garage node
+  logged `lines=0 dropped=20` while healthy: the lines were its own read-only
+  admin polls and requests naming no key, left out by rule. Those are now
+  `declined`, and `dropped` counts only lines the parser could not read. The
+  journal line reads `lines=N declined=N dropped=N duration_ms=N`, and
+  `stormpulse investigate logs-pipeline` clears a group whose lines were all
+  declined without sampling its source. On the wire, `log.batch` keeps its
+  shape and `dropped` carries the narrower count; `declined` is not sent, so
+  the contract digest does not move.
+
 ### Added
 
 - **The agent reports a node's installed packages, and again whenever dpkg

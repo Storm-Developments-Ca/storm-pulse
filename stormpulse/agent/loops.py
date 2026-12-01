@@ -204,10 +204,11 @@ async def _ship_one(
     # debug once steady.
     duration_ms = int((time.monotonic() - started) * 1000)
     logger.info(
-        "Shipped log.batch %s group=%s lines=%d dropped=%d duration_ms=%d",
+        "Shipped log.batch %s group=%s lines=%d declined=%d dropped=%d duration_ms=%d",
         batch_id,
         group_name,
         len(batch.lines),
+        batch.declined,
         batch.dropped,
         duration_ms,
     )

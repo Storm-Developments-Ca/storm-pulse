@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 
 from stormpulse.logging.parsers import (
+    DECLINED,
     MAX_LINE_BYTES,
     parse_caddy_json,
     parse_django,
@@ -18,6 +20,13 @@ from stormpulse.logging.parsers import (
 from stormpulse.logging.s3_op import S3_OPS
 
 
+def _garage_row(line: str) -> dict[str, Any]:
+    """The row ``parse_garage_s3`` ships for *line*; fails when it ships none."""
+    row = parse_garage_s3(line)
+    assert isinstance(row, dict), row
+    return row
+
+
 class TestParseGarageS3:
     def test_valid_line(self) -> None:
         line = (
@@ -25,7 +34,7 @@ class TestParseGarageS3:
             "192.0.2.10 (via [::1]:37780) (key GKdeadbeef1234567890abcdef) "
             "HEAD /usr-0-example-bucket"
         )
-        result = parse_garage_s3(line)
+        result = _garage_row(line)
         assert result is not None
         assert result["ts"] == "2026-04-10T13:23:51.766230Z"
         assert result["peer_ip"] == "192.0.2.10"
@@ -45,7 +54,7 @@ class TestParseGarageS3:
             "1.2.3.4 (via [::1]:1234) (key GKabc123) "
             "GET /my-bucket/path/to/object.txt"
         )
-        result = parse_garage_s3(line)
+        result = _garage_row(line)
         assert result is not None
         assert result["bucket"] == "my-bucket"
         assert result["object_key"] == "path/to/object.txt"
@@ -56,7 +65,7 @@ class TestParseGarageS3:
             "1.2.3.4 (via [::1]:1234) (key GKabc123) "
             "GET /my-bucket/?list-type=2"
         )
-        result = parse_garage_s3(line)
+        result = _garage_row(line)
         assert result is not None
         assert result["bucket"] == "my-bucket"
         assert result["object_key"] == ""
@@ -68,7 +77,7 @@ class TestParseGarageS3:
             "2026-04-10T13:23:51Z  INFO garage_api_admin::api_server: "
             "Proxied admin API request: CreateKey"
         )
-        result = parse_garage_s3(line)
+        result = _garage_row(line)
         assert result is not None
         assert result["method"] == "ADMIN"
         assert result["message"] == "CreateKey"
@@ -88,7 +97,7 @@ class TestParseGarageS3:
             "\x1b[2mgarage_api_common::generic_server\x1b[0m\x1b[2m:\x1b[0m "
             "1.2.3.4 (via [::1]:1234) (key GKabc123) GET /bucket/object"
         )
-        result = parse_garage_s3(line)
+        result = _garage_row(line)
         assert result is not None
         assert result["peer_ip"] == "1.2.3.4"
         assert result["bucket"] == "bucket"
@@ -101,7 +110,7 @@ class TestParseGarageS3:
             "2026-04-15T13:23:51.766230Z  INFO garage_api_common::generic_server: "
             "1.2.3.4 (via [::1]:1234) (key GKabc123) GET /bucket/object"
         )
-        result = parse_garage_s3(line)
+        result = _garage_row(line)
         assert result is not None
         assert result["peer_ip"] == "1.2.3.4"
         assert result["bucket"] == "bucket"
@@ -112,7 +121,7 @@ class TestParseGarageS3:
             "2026-04-17T10:12:19.432094Z  INFO garage_api_admin::api_server: "
             "Proxied admin API request: CreateKey"
         )
-        result = parse_garage_s3(line)
+        result = _garage_row(line)
         assert result is not None
         assert result["method"] == "ADMIN"
         assert result["message"] == "CreateKey"
@@ -123,7 +132,7 @@ class TestParseGarageS3:
             "2026-04-17T10:10:44.931116Z  INFO garage_api_admin::api_server: "
             "Proxied admin API request: DeleteBucket"
         )
-        result = parse_garage_s3(line)
+        result = _garage_row(line)
         assert result is not None
         assert result["method"] == "ADMIN"
         assert result["message"] == "DeleteBucket"
@@ -136,7 +145,7 @@ class TestParseGarageS3:
             "\x1b[2mgarage_api_admin::api_server\x1b[0m\x1b[2m:\x1b[0m "
             "Proxied admin API request: DeleteKey"
         )
-        result = parse_garage_s3(line)
+        result = _garage_row(line)
         assert result is not None
         assert result["method"] == "ADMIN"
         assert result["message"] == "DeleteKey"
@@ -155,7 +164,7 @@ class TestParseGarageS3:
                 f"2026-04-17T10:12:40.402186Z  INFO garage_api_admin::api_server: "
                 f"Proxied admin API request: {op}"
             )
-            assert parse_garage_s3(line) is None, f"{op} should be filtered"
+            assert parse_garage_s3(line) is DECLINED, f"{op} should be declined"
 
     def test_injection_attempt_rejected(self) -> None:
         # Lines with shell metacharacters but wrong format are dropped as
@@ -180,7 +189,7 @@ class TestParseGarageS3:
             "error 404 Not Found, Key not found in response to "
             "1.2.3.4 (via [::1]:1234) (key GKabc123) HEAD /bucket/storm-recovery-deadbeef"
         )
-        result = parse_garage_s3(line)
+        result = _garage_row(line)
         assert result is not None
         assert result["response_code"] == 404
         assert result["key_id"] == "GKabc123"
@@ -197,7 +206,7 @@ class TestParseGarageS3:
             "error 403 Forbidden, Forbidden: Invalid signature in response to "
             "1.2.3.4 (via [::1]:1234) (key GKabc123) GET /bucket/storm-recovery-deadbeef"
         )
-        denied = parse_garage_s3(forbidden)
+        denied = _garage_row(forbidden)
         assert denied is not None
         assert denied["response_code"] == 403
         server_error = (
@@ -205,7 +214,7 @@ class TestParseGarageS3:
             "error 500 Internal Server Error, Internal error in response to "
             "1.2.3.4 (via [::1]:1234) (key GKabc123) GET /bucket/obj"
         )
-        result = parse_garage_s3(server_error)
+        result = _garage_row(server_error)
         assert result is not None
         assert result["response_code"] == 500
         assert result["level"] == "warning"
@@ -217,7 +226,7 @@ class TestParseGarageS3:
             "error 403 Forbidden, Forbidden: No signature in response to "
             "1.2.3.4 (via [::1]:1234) GET /bucket/obj"
         )
-        assert parse_garage_s3(line) is None
+        assert parse_garage_s3(line) is DECLINED
 
     def test_truncation(self) -> None:
         long_path = "/bucket/" + "a" * (MAX_LINE_BYTES * 2)
@@ -228,7 +237,7 @@ class TestParseGarageS3:
         result = parse_garage_s3(line)
         # Truncation alters the path so regex may not match - acceptable.
         # The important invariant: no crash, no injection.
-        assert result is None or result["truncated"] is True
+        assert not isinstance(result, dict) or result["truncated"] is True
 
     @staticmethod
     def _request(method: str, path: str) -> str:
@@ -250,7 +259,7 @@ class TestParseGarageS3:
 
     def test_presigned_put_takes_its_key_from_the_query(self) -> None:
         line = self._SERVER + self._PEER + "PUT /keylog/presigned.txt" + self._PRESIGNED
-        result = parse_garage_s3(line)
+        result = _garage_row(line)
         assert result is not None
         assert result["key_id"] == "GKlocaltestkeylog"
         assert result["s3_op"] == "PutObject"
@@ -269,7 +278,7 @@ class TestParseGarageS3:
             + "GET /keylog/missing.txt"
             + self._PRESIGNED
         )
-        result = parse_garage_s3(line)
+        result = _garage_row(line)
         assert result is not None
         assert result["key_id"] == "GKlocaltestkeylog"
         assert result["response_code"] == 404
@@ -277,15 +286,13 @@ class TestParseGarageS3:
 
     def test_the_key_garage_logged_wins_over_the_query(self) -> None:
         line = self._request("GET", "/media/photos/x.jpg" + self._PRESIGNED)
-        result = parse_garage_s3(line)
+        result = _garage_row(line)
         assert result is not None
         assert result["key_id"] == "GKabc123"
 
     def test_lowercase_credential_parameter_is_read(self) -> None:
         query = "?x-amz-credential=GKlower1%2F20261112%2Fgarage%2Fs3%2Faws4_request"
-        result = parse_garage_s3(
-            self._SERVER + self._PEER + "GET /keylog/a.txt" + query
-        )
+        result = _garage_row(self._SERVER + self._PEER + "GET /keylog/a.txt" + query)
         assert result is not None
         assert result["key_id"] == "GKlower1"
 
@@ -299,7 +306,7 @@ class TestParseGarageS3:
         ],
     )
     def test_request_line_naming_no_key_is_dropped(self, path: str) -> None:
-        assert parse_garage_s3(self._SERVER + self._PEER + "GET " + path) is None
+        assert parse_garage_s3(self._SERVER + self._PEER + "GET " + path) is DECLINED
 
     def test_the_operation_table(self) -> None:
         # One golden request per name (ADR CORE-011 decision 10).
@@ -331,7 +338,7 @@ class TestParseGarageS3:
         }
         assert set(table.values()) == S3_OPS, "every name has a golden request"
         for (method, path), expected in table.items():
-            result = parse_garage_s3(self._request(method, path))
+            result = _garage_row(self._request(method, path))
             assert result is not None, (method, path)
             assert result["s3_op"] == expected, (method, path)
 
@@ -345,7 +352,7 @@ class TestParseGarageS3:
             ("GET", "/b?prefix=p%2F&delimiter=%2F"): "ListObjects",
         }
         for (method, path), expected in cases.items():
-            result = parse_garage_s3(self._request(method, path))
+            result = _garage_row(self._request(method, path))
             assert result is not None, (method, path)
             assert result["s3_op"] == expected, (method, path)
 

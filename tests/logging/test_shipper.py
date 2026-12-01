@@ -13,7 +13,7 @@ from stormpulse.config import LogGroupConfig
 from stormpulse.logging.docker_tailer import DockerTailer
 from stormpulse.logging.positions import LogPositionStore
 from stormpulse.logging.receipt import FileGeneration, Receipt
-from stormpulse.logging.shipper import LogShipper
+from stormpulse.logging.shipper import Batch, LogShipper
 from stormpulse.logging.tailer import LogTailer
 
 
@@ -240,6 +240,37 @@ _GARAGE_LINE = (
 
 def _garage_group(source_path: Path) -> LogGroupConfig:
     return _make_group(source_path, parser="garage_s3")
+
+
+_GARAGE = "2026-10-27T19:16:00.000000Z  INFO garage_api_common::generic_server: "
+_SCANNER_LINE = _GARAGE + "203.0.113.9 (via [::1]:1234) GET /"
+_ADMIN_POLL_LINE = (
+    "2026-10-27T19:16:00.000000Z  INFO garage_api_admin::api_server: "
+    "Proxied admin API request: GetKeyInfo"
+)
+
+
+def _collect_garage(tmp_path: Path, lines: list[str]) -> Batch:
+    store = LogPositionStore(tmp_path / "pos.db")
+    log = tmp_path / "garage.log"
+    log.write_text("".join(line + "\n" for line in lines))
+    group = _garage_group(log)
+    batch = LogShipper(group, LogTailer(group, store)).collect_batch()
+    store.close()
+    assert batch is not None
+    return batch
+
+
+def test_scanner_lines_ship_as_declined_not_dropped(tmp_path: Path) -> None:
+    """A quiet node's only lines, anonymous scanner requests: declined=20 dropped=0."""
+    batch = _collect_garage(tmp_path, [_SCANNER_LINE] * 20)
+    assert (batch.lines, batch.declined, batch.dropped) == ([], 20, 0)
+
+
+def test_declined_and_unreadable_lines_are_counted_apart(tmp_path: Path) -> None:
+    lines = [_SCANNER_LINE, _ADMIN_POLL_LINE, "a format Garage never wrote"]
+    batch = _collect_garage(tmp_path, lines)
+    assert (batch.lines, batch.declined, batch.dropped) == ([], 2, 1)
 
 
 def _resolver_for(key_id: str, bucket_name: str, bucket_id: str) -> BucketIdResolver:

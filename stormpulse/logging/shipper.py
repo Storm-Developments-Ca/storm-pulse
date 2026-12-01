@@ -9,7 +9,7 @@ from typing import Any
 
 from stormpulse.config import LogGroupConfig
 from stormpulse.logging.docker_tailer import DockerTailer, StreamingDockerTailer
-from stormpulse.logging.parsers import PARSERS
+from stormpulse.logging.parsers import PARSERS, Declined, Parsed
 from stormpulse.logging.receipt import Receipt
 from stormpulse.logging.tailer import JournaldTailer, LogTailer
 
@@ -36,6 +36,8 @@ class Batch:
     # The read filled its cap, so the source likely holds more: the loop reads
     # again on this batch's ACK instead of sleeping the interval.
     more: bool = False
+    # Lines the parser left out by rule; ``dropped`` counts only failed reads.
+    declined: int = 0
 
     @property
     def from_position(self) -> int | str:
@@ -59,7 +61,7 @@ class LogShipper:
         parser = PARSERS.get(group.parser)
         if parser is None:
             raise ValueError(f"Unknown parser: {group.parser!r}")
-        self._parser: Callable[[str], dict[str, Any] | None] = parser
+        self._parser: Callable[[str], Parsed] = parser
 
     @property
     def group_name(self) -> str:
@@ -85,8 +87,8 @@ class LogShipper:
     ) -> Batch | None:
         """Read, filter and parse new lines from a worker thread.
 
-        Return None when no lines match, or an empty batch with a drop count
-        when every matching line fails parsing. The current-state resolver maps
+        Return None when no lines match, or an empty batch with its declined
+        and dropped counts when no matching line ships. The current-state resolver maps
         (key_id, bucket name) to bucket_id for garage_s3; unresolved IDs are empty.
         ``pending``: receipts awaiting ACK; the tailer gates.
         """
@@ -101,18 +103,23 @@ class LogShipper:
         if not matched:
             self._skip_filtered(receipt, pending)
             return None
-        parsed, dropped = self._parse(matched, bucket_id_resolver)
+        parsed, declined, dropped = self._parse(matched, bucket_id_resolver)
         more = len(raw_lines) >= self._group.max_lines_per_batch
-        return Batch(parsed, dropped, receipt, more=more)
+        return Batch(parsed, dropped, receipt, more=more, declined=declined)
 
     def _parse(
         self, lines: list[str], bucket_id_resolver: BucketIdResolver | None
-    ) -> tuple[list[dict[str, Any]], int]:
-        """Parse matched lines; return the entries and how many failed to parse."""
+    ) -> tuple[list[dict[str, Any]], int, int]:
+        """Parse matched lines; return the entries, how many the parser
+        declined by rule, and how many it could not read."""
         stamp_bucket_id = self._group.parser == _BUCKET_ID_PARSER
         parsed: list[dict[str, Any]] = []
+        declined = 0
         for line in lines:
             entry = self._parser(line)
+            if isinstance(entry, Declined):
+                declined += 1
+                continue
             if entry is None:
                 continue
             if stamp_bucket_id:
@@ -122,7 +129,7 @@ class LogShipper:
                     else ""
                 )
             parsed.append(entry)
-        return parsed, len(lines) - len(parsed)
+        return parsed, declined, len(lines) - len(parsed) - declined
 
     def _skip_filtered(
         self, receipt: Receipt, pending: Collection[Receipt] | None
