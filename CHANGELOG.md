@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A bucket clear slows down when the node does.** `garage_bucket_clear`
+  used to resend a failed batch at once and give up after three 30 s socket
+  timeouts. After any failure it now waits before the next request, 5 s
+  doubling to 60 s, or the server's `Retry-After` capped at 60 s. A batch that
+  outlasts the socket read is resent at half its size, down to one key, never
+  growing back within a run; a halving or a server-named wait is not an idle
+  round, so only failures at one key count toward giving up. Keys from a failed
+  batch that a later listing shows gone are counted as deleted, with their
+  bytes. A node that fails every delete now takes about 11 minutes to report
+  `clear_stalled`, against about 90 s before, on purpose. Failure reasons,
+  result fields and progress messages are unchanged.
+
 - **A log batch counts declined lines apart from dropped ones.** `dropped` used
   to count every line a parser returned nothing for, so a quiet Garage node
   logged `lines=0 dropped=20` while healthy: the lines were its own read-only

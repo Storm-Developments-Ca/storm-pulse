@@ -41,11 +41,12 @@ _PREFIX = "f1dc32249aa1d80a"  # the control plane's 16-char garage_bucket_id
 class _FakeS3Client:
     """Stateful in-memory bucket: list returns what delete has not removed.
 
-    Injection: ``list_raises``; ``stuck_keys`` (never deleted);
-    ``delete_raises_times`` (first N deletes raise transport S3Error);
-    ``delete_frees_before_raise`` (deleted server-side, response timed out);
-    ``uploads`` (MPU parts invisible to ListObjectsV2); ``uploads_list_raises``
-    (reaches the "cannot confirm" branch).
+    Injection: ``list_raises``, ``list_raises_on_calls`` (1-based, raising
+    ``list_error``, a timeout by default); ``stuck_keys`` (never deleted);
+    ``delete_raises_times`` (first N deletes raise ``delete_error``, a timeout by
+    default), freeing all (``delete_frees_before_raise``) or only ``delete_frees_keys``;
+    ``insert_on_raise`` (keys added then); ``uploads`` (MPU parts ListObjectsV2 hides);
+    ``delete_timeout_above`` (over N keys times out); ``uploads_list_raises``.
     """
 
     def __init__(
@@ -56,6 +57,12 @@ class _FakeS3Client:
         stuck_keys: set[str] | None = None,
         delete_raises_times: int = 0,
         delete_frees_before_raise: bool = False,
+        delete_frees_keys: set[str] | None = None,
+        insert_on_raise: dict[str, int] | None = None,
+        list_raises_on_calls: set[int] | None = None,
+        list_error: S3Error | None = None,
+        delete_error: S3Error | None = None,
+        delete_timeout_above: int | None = None,
         uploads: dict[str, str] | None = None,
         uploads_list_raises: Exception | None = None,
     ) -> None:
@@ -64,6 +71,16 @@ class _FakeS3Client:
         self._stuck = set(stuck_keys or ())
         self._delete_raises_times = delete_raises_times
         self._delete_frees_before_raise = delete_frees_before_raise
+        self._delete_frees_keys = delete_frees_keys
+        self._insert_on_raise = dict(insert_on_raise or {})
+        self._list_raises_on_calls = set(list_raises_on_calls or ())
+        self._list_error = list_error or S3Error(
+            "GET /b -> transport error: The read operation timed out"
+        )
+        self._delete_error = delete_error or S3Error(
+            "POST /b -> transport error: The read operation timed out"
+        )
+        self._delete_timeout_above = delete_timeout_above
         self._uploads = dict(uploads or {})
         self._uploads_list_raises = uploads_list_raises
         self.delete_calls: list[list[str]] = []
@@ -99,7 +116,9 @@ class _FakeS3Client:
         self.list_calls += 1
         if self._list_raises is not None:
             raise self._list_raises
-        keys = list(self._objects)[:max_keys]
+        if self.list_calls in self._list_raises_on_calls:
+            raise self._list_error
+        keys = sorted(self._objects)[:max_keys]  # Byte order, as S3 lists.
         return ListResult(
             contents=[S3ObjectEntry(key=k, size=self._objects[k]) for k in keys],
             is_truncated=len(self._objects) > len(keys),
@@ -109,13 +128,23 @@ class _FakeS3Client:
 
     def delete_objects(self, bucket: str, keys: list[str]) -> DeleteResult:
         self.delete_calls.append(list(keys))
+        assert len(self.delete_calls) < 1000, "runaway delete loop"
+        if (
+            self._delete_timeout_above is not None
+            and len(keys) > self._delete_timeout_above
+        ):
+            raise S3Error("POST /b -> transport error: The read operation timed out")
         if self._delete_raises_times > 0:
             self._delete_raises_times -= 1
             if self._delete_frees_before_raise:
                 for k in keys:
                     if k not in self._stuck:
                         self._objects.pop(k, None)
-            raise S3Error("POST /b -> transport error: The read operation timed out")
+            for k in self._delete_frees_keys or ():
+                self._objects.pop(k, None)
+            self._objects.update(self._insert_on_raise)
+            self._insert_on_raise = {}
+            raise self._delete_error
         deleted: list[str] = []
         errors: list[S3ErrorEntry] = []
         for k in keys:
@@ -127,6 +156,24 @@ class _FakeS3Client:
                 self._objects.pop(k, None)
                 deleted.append(k)
         return DeleteResult(deleted=deleted, errors=errors)
+
+
+class _WaitRecorder:
+    """Stands in for ``asyncio.sleep``: records each wait, never sleeps."""
+
+    def __init__(self) -> None:
+        self.waits: list[float] = []
+
+    async def __call__(self, seconds: float) -> None:
+        self.waits.append(seconds)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    # One patch covers every caller, the credential-less path included.
+    from stormpulse.garage.jobs import clear_bucket as mod
+
+    monkeypatch.setattr(mod, "_sleep", _WaitRecorder())
 
 
 class _ProgressRecorder:
@@ -298,7 +345,7 @@ async def test_timeout_after_server_side_delete_still_converges() -> None:
     succeeds instead of falsely reporting failure.
     """
     client = _FakeS3Client(
-        objects={"a": 1, "b": 1},
+        objects={"a": 10, "b": 20},
         delete_raises_times=1,
         delete_frees_before_raise=True,
     )
@@ -307,6 +354,355 @@ async def test_timeout_after_server_side_delete_still_converges() -> None:
     outcome = await run_clear_bucket(progress, client, "test-bucket")  # type: ignore[arg-type]
 
     assert outcome.success is True  # bucket IS empty; no false failure
+    # The empty re-list proves both gone: counted, not reported as 0.
+    assert outcome.extras["deleted_count"] == 2
+    assert outcome.extras["bytes_freed"] == 30
+
+
+# ---------------------------------------------------------------------------
+# keys the node deleted after a timeout are counted from the next list
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_timeout_that_deleted_nothing_credits_nothing() -> None:
+    client = _FakeS3Client(objects={"a": 1, "b": 2}, delete_timeout_above=0)
+
+    outcome = await run_clear_bucket(_ProgressRecorder(), client, "b")  # type: ignore[arg-type]
+
+    assert outcome.failure_reason == "clear_stalled"
+    assert outcome.extras["deleted_count"] == 0
+    assert outcome.extras["bytes_freed"] == 0
+
+
+@pytest.mark.asyncio
+async def test_partial_server_side_delete_credits_exactly_the_missing_keys() -> None:
+    objects = {"a": 1, "b": 2, "c": 4, "d": 8, "e": 16}
+    client = _FakeS3Client(
+        objects=objects, delete_raises_times=1, delete_frees_keys={"b", "d"}
+    )
+    progress = _ProgressRecorder()
+
+    outcome = await run_clear_bucket(progress, client, "b")  # type: ignore[arg-type]
+
+    assert outcome.success is True
+    # The re-list credits b and d (2 keys, 10 bytes) before any resend.
+    assert ("running", 2, None, "Deleted 2", 10) in progress.events
+    assert outcome.extras["deleted_count"] == 5
+    assert outcome.extras["bytes_freed"] == 31
+
+
+@pytest.mark.asyncio
+async def test_sent_key_pushed_past_a_truncated_page_is_not_credited() -> None:
+    # 900 keys land ahead of the timed-out batch: the 1000-key page ends at
+    # k0099, so k0100..k0249 are off the page, not proven gone.
+    client = _FakeS3Client(
+        objects={f"k{i:04}": 1 for i in range(1000)},
+        delete_raises_times=1,
+        insert_on_raise={f"a{i:04}": 1 for i in range(900)},
+    )
+    progress = _ProgressRecorder()
+
+    outcome = await run_clear_bucket(progress, client, "b")  # type: ignore[arg-type]
+
+    assert outcome.success is True
+    assert outcome.extras["deleted_count"] == 1900
+    assert all(e[1] <= 1900 for e in progress.events)
+
+
+@pytest.mark.asyncio
+async def test_credited_keys_reset_the_no_progress_count() -> None:
+    # Every delete answers 500 after the node freed it: no response counts a
+    # key, but each re-list credits the batch, so four rounds never stall.
+    err = S3Error("POST /b -> HTTP 500: InternalError", status=500)
+    client = _FakeS3Client(
+        objects={f"k{i:04}": 1 for i in range(1000)},
+        delete_raises_times=10,
+        delete_frees_before_raise=True,
+        delete_error=err,
+    )
+
+    outcome = await run_clear_bucket(_ProgressRecorder(), client, "b")  # type: ignore[arg-type]
+
+    assert outcome.success is True
+    assert len(client.delete_calls) == 4
+    assert outcome.extras["deleted_count"] == 1000
+
+
+@pytest.mark.asyncio
+async def test_pending_keys_survive_a_failed_list() -> None:
+    client = _FakeS3Client(
+        objects={"a": 3, "b": 4},
+        delete_raises_times=1,
+        delete_frees_before_raise=True,
+        list_raises_on_calls={2},
+    )
+
+    outcome = await run_clear_bucket(_ProgressRecorder(), client, "b")  # type: ignore[arg-type]
+
+    assert outcome.success is True
+    assert client.list_calls == 3  # page, failed list, empty list
+    assert outcome.extras["deleted_count"] == 2
+    assert outcome.extras["bytes_freed"] == 7
+
+
+# ---------------------------------------------------------------------------
+# a timed-out batch shrinks; only failures at the floor count
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_deletes_timing_out_above_n_keys_halve_down_and_converge() -> None:
+    client = _FakeS3Client(
+        objects={f"k{i:03}": 1 for i in range(300)}, delete_timeout_above=40
+    )
+
+    outcome = await run_clear_bucket(_ProgressRecorder(), client, "b")  # type: ignore[arg-type]
+
+    assert outcome.success is True
+    assert outcome.extras["deleted_count"] == 300
+    sizes = [len(c) for c in client.delete_calls]
+    # 250 -> 125 -> 62 -> 31 fits; it never grows back within the run.
+    assert sizes[:4] == [250, 125, 62, 31]
+    assert set(sizes[3:]) <= {31, 300 % 31}
+
+
+@pytest.mark.asyncio
+async def test_timing_out_at_every_size_reaches_floor_then_stalls() -> None:
+    client = _FakeS3Client(
+        objects={f"k{i:03}": 1 for i in range(300)}, delete_timeout_above=0
+    )
+
+    outcome = await run_clear_bucket(_ProgressRecorder(), client, "b")  # type: ignore[arg-type]
+
+    assert outcome.failure_reason == "clear_stalled"
+    assert "timed out" in outcome.extras["error"]
+    # Seven halvings excused, then _MAX_NO_PROGRESS_ROUNDS (3) tries at 1 key.
+    halvings = [250, 125, 62, 31, 15, 7, 3]
+    assert [len(c) for c in client.delete_calls] == halvings + [1, 1, 1]
+
+
+@pytest.mark.asyncio
+async def test_timed_out_short_batch_is_resent_halved() -> None:
+    # Halve what was sent (100), not the batch size (250).
+    client = _FakeS3Client(
+        objects={f"k{i:03}": 1 for i in range(100)}, delete_raises_times=1
+    )
+
+    outcome = await run_clear_bucket(_ProgressRecorder(), client, "b")  # type: ignore[arg-type]
+
+    assert outcome.success is True
+    assert [len(c) for c in client.delete_calls] == [100, 50, 50]
+
+
+@pytest.mark.asyncio
+async def test_server_named_wait_neither_shrinks_nor_counts() -> None:
+    # Five SlowDowns outlast _MAX_NO_PROGRESS_ROUNDS; none of them shrinks.
+    slow_down = S3Error("POST /b -> HTTP 503: SlowDown", status=503, retry_after_s=1.0)
+    client = _FakeS3Client(
+        objects={f"k{i:03}": 1 for i in range(300)},
+        delete_raises_times=5,
+        delete_error=slow_down,
+    )
+
+    outcome = await run_clear_bucket(_ProgressRecorder(), client, "b")  # type: ignore[arg-type]
+
+    assert outcome.success is True
+    assert [len(c) for c in client.delete_calls] == [250] * 6 + [50]
+
+
+@pytest.mark.asyncio
+async def test_http_error_without_wait_counts_and_keeps_size() -> None:
+    err = S3Error("POST /b -> HTTP 500: InternalError", status=500)
+    client = _FakeS3Client(
+        objects={f"k{i:03}": 1 for i in range(300)},
+        delete_raises_times=10,
+        delete_error=err,
+    )
+
+    outcome = await run_clear_bucket(_ProgressRecorder(), client, "b")  # type: ignore[arg-type]
+
+    assert outcome.failure_reason == "clear_stalled"
+    assert [len(c) for c in client.delete_calls] == [250, 250, 250]
+
+
+# ---------------------------------------------------------------------------
+# a wait before every request that follows a failure
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_waits_double_across_consecutive_failures_to_a_cap() -> None:
+    # Ten timeouts, each followed by a list that succeeds and does not reset;
+    # no wait after the tenth, since the stall returns at once.
+    client = _FakeS3Client(
+        objects={f"k{i:03}": 1 for i in range(300)}, delete_timeout_above=0
+    )
+    rec = _WaitRecorder()
+
+    outcome = await run_clear_bucket(_ProgressRecorder(), client, "b", wait=rec)  # type: ignore[arg-type]
+
+    assert outcome.failure_reason == "clear_stalled"
+    assert rec.waits == [5, 10, 20, 40, 60, 60, 60, 60, 60]
+
+
+@pytest.mark.asyncio
+async def test_a_delete_that_answers_resets_the_wait() -> None:
+    # Two timeouts (5, 10), then every delete answers; the failed list after
+    # waits 5 again.
+    client = _FakeS3Client(
+        objects={f"k{i:03}": 1 for i in range(300)},
+        delete_raises_times=2,
+        list_raises_on_calls={4},
+    )
+    rec = _WaitRecorder()
+
+    outcome = await run_clear_bucket(_ProgressRecorder(), client, "b", wait=rec)  # type: ignore[arg-type]
+
+    assert outcome.success is True
+    assert rec.waits == [5, 10, 5]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("asked", "waited"), [(7.0, 7.0), (600.0, 60.0)])
+async def test_server_named_wait_is_used_and_capped(
+    asked: float, waited: float
+) -> None:
+    slow_down = S3Error(
+        "POST /b -> HTTP 503: SlowDown", status=503, retry_after_s=asked
+    )
+    client = _FakeS3Client(
+        objects={"a": 1}, delete_raises_times=1, delete_error=slow_down
+    )
+    rec = _WaitRecorder()
+
+    outcome = await run_clear_bucket(_ProgressRecorder(), client, "b", wait=rec)  # type: ignore[arg-type]
+
+    assert outcome.success is True
+    assert rec.waits == [waited]
+
+
+@pytest.mark.asyncio
+async def test_a_run_with_no_failure_never_waits() -> None:
+    client = _FakeS3Client(objects={f"k{i}": 1 for i in range(600)})
+    rec = _WaitRecorder()
+
+    outcome = await run_clear_bucket(_ProgressRecorder(), client, "b", wait=rec)  # type: ignore[arg-type]
+
+    assert outcome.success is True
+    assert rec.waits == []
+
+
+@pytest.mark.asyncio
+async def test_list_answering_a_server_named_wait_never_counts() -> None:
+    # Five SlowDowns on the list outlast _MAX_NO_PROGRESS_ROUNDS; each is waited out.
+    slow_down = S3Error("GET /b -> HTTP 503: SlowDown", status=503, retry_after_s=2.0)
+    client = _FakeS3Client(
+        objects={"a": 1}, list_raises_on_calls={1, 2, 3, 4, 5}, list_error=slow_down
+    )
+    rec = _WaitRecorder()
+
+    outcome = await run_clear_bucket(_ProgressRecorder(), client, "b", wait=rec)  # type: ignore[arg-type]
+
+    assert outcome.success is True
+    assert rec.waits == [2.0] * 5
+
+
+@pytest.mark.asyncio
+async def test_default_wait_goes_through_the_module_seam() -> None:
+    # No wait= passed, as both production callers do: the patched _sleep hears it.
+    from stormpulse.garage.jobs import clear_bucket as mod
+
+    client = _FakeS3Client(objects={"a": 1}, delete_raises_times=1)
+
+    outcome = await run_clear_bucket(_ProgressRecorder(), client, "b")  # type: ignore[arg-type]
+
+    assert outcome.success is True
+    assert mod._sleep.waits == [5.0]  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+async def test_a_wait_that_would_cross_the_wall_clock_gives_up_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 4 s of wall time left, 5 s owed: stalled with the timeout, no sleep.
+    from stormpulse.garage.jobs import clear_bucket as mod
+
+    monkeypatch.setattr(mod, "_elapsed", lambda started_at: 1796.0)
+    client = _FakeS3Client(objects={"a": 1}, delete_timeout_above=0)
+    rec = _WaitRecorder()
+
+    outcome = await run_clear_bucket(_ProgressRecorder(), client, "b", wait=rec)  # type: ignore[arg-type]
+
+    assert outcome.failure_reason == "clear_stalled"
+    assert "timed out" in outcome.extras["error"]
+    assert rec.waits == []
+    assert len(client.delete_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_list_timeout_neither_shrinks_the_batch_nor_is_excused() -> None:
+    # A list sends no keys: its timeout is an idle round at full size, so
+    # three in a row stall and a recovered run still deletes 250 at a time.
+    client = _FakeS3Client(
+        objects={f"k{i:03}": 1 for i in range(300)}, list_raises_on_calls={1}
+    )
+    outcome = await run_clear_bucket(_ProgressRecorder(), client, "b")  # type: ignore[arg-type]
+    assert outcome.success is True
+    assert [len(c) for c in client.delete_calls] == [250, 50]
+
+    dead = _FakeS3Client(objects={"a": 1}, list_raises_on_calls={1, 2, 3, 4})
+    outcome = await run_clear_bucket(_ProgressRecorder(), dead, "b")  # type: ignore[arg-type]
+    assert outcome.failure_reason == "clear_stalled"
+    assert dead.list_calls == 3
+
+
+@pytest.mark.asyncio
+async def test_http_error_without_wait_still_backs_off() -> None:
+    # Only a transport failure halves; any failure without Retry-After waits.
+    err = S3Error("POST /b -> HTTP 500: InternalError", status=500)
+    client = _FakeS3Client(objects={"a": 1}, delete_raises_times=10, delete_error=err)
+    rec = _WaitRecorder()
+
+    outcome = await run_clear_bucket(_ProgressRecorder(), client, "b", wait=rec)  # type: ignore[arg-type]
+
+    assert outcome.failure_reason == "clear_stalled"
+    assert rec.waits == [5, 10]
+
+
+@pytest.mark.asyncio
+async def test_idle_rounds_apart_from_progress_never_stall() -> None:
+    # Three list failures, each followed by a page that deletes: the idle
+    # count resets on progress, so they never add up to a give-up.
+    err = S3Error("GET /b -> HTTP 500: InternalError", status=500)
+    client = _FakeS3Client(
+        objects={f"k{i:04}": 1 for i in range(2500)},
+        list_raises_on_calls={1, 3, 5},
+        list_error=err,
+    )
+
+    outcome = await run_clear_bucket(_ProgressRecorder(), client, "b")  # type: ignore[arg-type]
+
+    assert outcome.success is True
+    assert outcome.extras["deleted_count"] == 2500
+
+
+@pytest.mark.asyncio
+async def test_stall_counts_a_key_freed_past_the_end_of_a_short_page() -> None:
+    # The node freed "c" during a timeout; the re-list (a, b, complete) proves
+    # it gone though it sorts after the page's last key. a and b never go.
+    client = _FakeS3Client(
+        objects={"a": 1, "b": 2, "c": 40},
+        stuck_keys={"a", "b"},
+        delete_raises_times=1,
+        delete_frees_keys={"c"},
+    )
+
+    outcome = await run_clear_bucket(_ProgressRecorder(), client, "b")  # type: ignore[arg-type]
+
+    assert outcome.failure_reason == "clear_stalled"
+    assert outcome.extras["deleted_count"] == 1
+    assert outcome.extras["bytes_freed"] == 40
 
 
 # ---------------------------------------------------------------------------

@@ -1,11 +1,11 @@
 """Handler for ``garage_bucket_clear``: bulk-delete a bucket via local S3.
 
-Owner-secret mode: the secret lives in memory for the job only, never
-persisted or logged. Purge mode (``bucket_id`` only): mint a temp key, grant
-it, give it a throwaway local alias (S3 addresses by name and local aliases
-are key-scoped, so the key resolves nothing without one), clear, destroy.
-The temp secret never leaves the node. Failures: ``auth_failed``,
-``clear_stalled``, ``admin_api_unconfigured``, ``purge_*_failed``.
+Owner-secret mode: the secret lives in memory for the job only, never persisted
+or logged. Purge mode (``bucket_id`` only): mint a temp key, grant it, give it a
+throwaway local alias (S3 addresses by name and local aliases are key-scoped), clear,
+destroy. The temp secret never leaves the node. A slow node gets waits and smaller
+batches, never an instant resend. Failures: ``auth_failed``, ``clear_stalled``,
+``admin_api_unconfigured``, ``purge_*_failed``.
 """
 
 from __future__ import annotations
@@ -13,13 +13,15 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 
 from stormpulse.commands.jobs import JobHandler, JobOutcome, ProgressCallback
 from stormpulse.garage import admin_api
 from stormpulse.garage.config import GarageConfig
 from stormpulse.garage.s3 import (
     GarageS3Client,
+    ListResult,
     S3AuthError,
     S3Error,
 )
@@ -28,9 +30,13 @@ from stormpulse.protocol import FailureReason
 logger = logging.getLogger(__name__)
 
 
-_DELETE_BATCH_SIZE = 250  # Keep each DeleteObjects well under the 30s socket read.
+# Starting DeleteObjects size; a run halves it each time a request outlasts the
+# 30s socket read, down to 1 key, and never grows it back.
+_DELETE_BATCH_SIZE = 250
 _MAX_REPORTED_ERRORS = 10  # Trim the errors array on the wire to keep messages small.
 _MAX_NO_PROGRESS_ROUNDS = 3  # Consecutive rounds freeing zero objects before giving up.
+_FIRST_WAIT_SECONDS = 5.0  # Before the request after a failure; doubles per failure.
+_MAX_WAIT_SECONDS = 60.0  # Caps every wait, a server's Retry-After included.
 # TODO: this hand-rolled drain loop exists only because Garage has no native
 # clear. Direction: the owner-credential mode leaves the ``garage`` group and
 # becomes an rclone-backed job (``rclone size`` for an exact total, ``rclone
@@ -367,119 +373,211 @@ def _credential_less_failure(
     )
 
 
+_sleep = asyncio.sleep  # The wait seam; tests patch it, callers never pass one.
+
+
+@dataclass(slots=True)
+class _Pacer:
+    """How hard the next request may push: the batch size and the wait owed first.
+
+    A server-named wait is obeyed (capped). Otherwise the wait starts at 5 s and
+    doubles to 60 s, reset only by a delete that answers; a timed-out batch halves.
+    """
+
+    batch_size: int = _DELETE_BATCH_SIZE
+    backoff: float = _FIRST_WAIT_SECONDS
+    wait_s: float = 0.0
+
+    def on_failure(self, exc: S3Error, sent: int = 0) -> bool:
+        """Owe a wait for ``exc`` and halve a timed-out batch of ``sent`` keys.
+        True when the round is excused from the no-progress count."""
+        if exc.retry_after_s is not None:
+            self.wait_s = min(exc.retry_after_s, _MAX_WAIT_SECONDS)
+            return True
+        self.wait_s = self.backoff
+        self.backoff = min(self.backoff * 2, _MAX_WAIT_SECONDS)
+        if exc.status is not None or not sent:
+            return False
+        halved = max(1, sent // 2)  # sent <= batch_size, so never grows.
+        excused = halved < self.batch_size
+        self.batch_size = halved
+        return excused
+
+    def on_answered(self) -> None:
+        self.backoff = _FIRST_WAIT_SECONDS
+
+    async def pay(self, wait: Callable[[float], Awaitable[object]]) -> None:
+        if self.wait_s:
+            await wait(self.wait_s)
+            self.wait_s = 0.0
+
+
+@dataclass(slots=True)
+class _Drain:
+    """One clear's running totals and the keys of batches that raised."""
+
+    progress: ProgressCallback
+    started_at: float
+    deleted: int = 0
+    bytes_freed: int = 0
+    no_progress_rounds: int = 0
+    last_errors: list[dict[str, str]] = field(default_factory=list)
+    last_transport: str | None = None
+    pending: dict[str, int] = field(default_factory=dict)  # key -> size
+    pacer: _Pacer = field(default_factory=_Pacer)
+
+    async def credit(self, count: int, nbytes: int) -> None:
+        self.deleted += count
+        self.bytes_freed += nbytes
+        await self.progress(
+            "running",
+            self.deleted,
+            None,
+            f"Deleted {self.deleted}",
+            bytes_freed=self.bytes_freed,
+        )
+
+    async def settle(self, page: ListResult) -> None:
+        if self.pending and (credited := _settle_pending(self.pending, page)):
+            await self.credit(len(credited), sum(credited.values()))
+
+    def round_stalls(self, deleted_before: int, *, excused: bool) -> bool:
+        """Progress resets the idle count; an unexcused idle round adds one.
+        True when that was the last idle round allowed."""
+        if self.deleted > deleted_before:
+            self.no_progress_rounds = 0
+            return False
+        if excused:
+            return False
+        self.no_progress_rounds += 1
+        return self.no_progress_rounds >= _MAX_NO_PROGRESS_ROUNDS
+
+    def stalled(self, fallback: str) -> JobOutcome:
+        return _clear_stalled(
+            self.deleted,
+            self.bytes_freed,
+            self.last_errors,
+            self.last_transport or fallback,
+            self.started_at,
+        )
+
+
 async def run_clear_bucket(
     progress: ProgressCallback,
     client: GarageS3Client,
     bucket: str,
+    *,
+    wait: Callable[[float], Awaitable[object]] | None = None,
 ) -> JobOutcome:
     """Drain every object from ``bucket`` via the local Garage S3 endpoint.
 
-    A self-converging loop: list one page, delete it in batches, re-list. An
-    empty list is the only success proof, so an unconfirmed delete just
-    reappears and is retried, and memory stays O(one page). Progress counts
-    confirmed deletes and bytes up. Gives up after ``_MAX_NO_PROGRESS_ROUNDS``
-    idle rounds or ``_MAX_WALL_SECONDS``; a re-dispatch resumes safely.
+    List a page, delete it in batches, re-list; only an empty list proves success, so
+    a re-dispatch resumes safely. A failure waits 5 s doubling to 60 s (or the server's
+    Retry-After) and halves a timed-out batch, so a dead node gives up in ~11 min, not
+    ~90 s. A failed batch's keys that a later page reaches and lacks count as deleted,
+    the owner's own deletes included; older Garage's NoSuchKey on a resend stays idle.
     """
-    started_at = time.monotonic()
-    deleted_total = 0
-    bytes_freed = 0
-    no_progress_rounds = 0
-    last_errors: list[dict[str, str]] = []
-    last_transport: str | None = None
+    run = _Drain(progress=progress, started_at=time.monotonic())
+    pause = wait or _sleep
 
     # Leave the "0 objects" state immediately: a large bucket's first list can
     # take a beat, and the caller must see the job is alive before then.
     await progress("running", 0, None, "Clearing", bytes_freed=0)
 
     while True:
-        if _elapsed(started_at) > _MAX_WALL_SECONDS:
-            return _clear_stalled(
-                deleted_total,
-                bytes_freed,
-                last_errors,
-                last_transport or f"clear exceeded {_MAX_WALL_SECONDS}s",
-                started_at,
-            )
+        # A wait that would cross the wall clock is not taken: give up now.
+        if _elapsed(run.started_at) + run.pacer.wait_s > _MAX_WALL_SECONDS:
+            return run.stalled(f"clear exceeded {_MAX_WALL_SECONDS}s")
+        await run.pacer.pay(pause)
 
         # The first signed list is the credential proof. S3AuthError is caught
         # before S3Error (its base) so a wrong secret reports auth_failed.
         try:
             page = await asyncio.to_thread(client.list_objects_v2, bucket)
         except S3AuthError as exc:
-            return _auth_failure(exc, started_at)
+            return _auth_failure(exc, run.started_at)
         except S3Error as exc:
-            no_progress_rounds += 1
-            last_transport = str(exc)
-            if no_progress_rounds >= _MAX_NO_PROGRESS_ROUNDS:
-                return _clear_stalled(
-                    deleted_total, bytes_freed, last_errors, last_transport, started_at
-                )
+            run.last_transport = str(exc)
+            if run.round_stalls(run.deleted, excused=run.pacer.on_failure(exc)):
+                return run.stalled(str(exc))
             continue
 
+        deleted_before = run.deleted
+        await run.settle(page)
         if not page.contents:
             break  # Empty list: the bucket is drained. This is the success proof.
 
-        size_by_key = {o.key: o.size for o in page.contents}
-        keys = list(size_by_key)
-        deleted_before = deleted_total
-        last_errors = []
-
-        for i in range(0, len(keys), _DELETE_BATCH_SIZE):
-            batch = keys[i : i + _DELETE_BATCH_SIZE]
-            try:
-                result = await asyncio.to_thread(client.delete_objects, bucket, batch)
-            except S3Error as exc:
-                # Transient: bail this page and re-list. Garage may have deleted
-                # some of the batch server-side; those keys won't come back, so
-                # the loop still makes forward progress.
-                last_transport = str(exc)
-                break
-            deleted_total += len(result.deleted)
-            bytes_freed += sum(size_by_key.get(k, 0) for k in result.deleted)
-            last_errors.extend(
-                {"Key": err.key, "Code": err.code, "Message": err.message}
-                for err in result.errors
-            )
-            await progress(
-                "running",
-                deleted_total,
-                None,
-                f"Deleted {deleted_total}",
-                bytes_freed=bytes_freed,
-            )
-
-        if deleted_total == deleted_before:
-            no_progress_rounds += 1
-            if no_progress_rounds >= _MAX_NO_PROGRESS_ROUNDS:
-                return _clear_stalled(
-                    deleted_total,
-                    bytes_freed,
-                    last_errors,
-                    last_transport or "no objects could be deleted",
-                    started_at,
-                )
-        else:
-            no_progress_rounds = 0
+        excused = await _delete_page(run, client, bucket, page)
+        if run.round_stalls(deleted_before, excused=excused):
+            return run.stalled("no objects could be deleted")
 
     # An empty list is not proof of empty: incomplete multipart parts stay
     # resident and are invisible to ListObjectsV2 (and uncounted by quota), so
     # "cleared" without this check would hide the bucket owner's bytes.
     unfinished = await _count_unfinished_uploads(client, bucket)
 
-    await progress("finalizing", deleted_total, None, "Done", bytes_freed=bytes_freed)
+    await progress("finalizing", run.deleted, None, "Done", bytes_freed=run.bytes_freed)
     return JobOutcome(
         success=True,
         exit_code=0,
-        stdout=_clear_summary(deleted_total, unfinished),
+        stdout=_clear_summary(run.deleted, unfinished),
         extras={
-            "deleted_count": deleted_total,
-            "bytes_freed": bytes_freed,
+            "deleted_count": run.deleted,
+            "bytes_freed": run.bytes_freed,
             "failed_count": 0,
             "errors": [],
             "unfinished_uploads": unfinished,
-            "duration_seconds": _elapsed(started_at),
+            "duration_seconds": _elapsed(run.started_at),
         },
     )
+
+
+async def _delete_page(
+    run: _Drain, client: GarageS3Client, bucket: str, page: ListResult
+) -> bool:
+    """Delete ``page`` in batches of the pacer's size, crediting each answer.
+
+    A batch that raises is parked in ``run.pending`` and ends the page, so the
+    loop re-lists. True when that failure is excused from the no-progress count.
+    """
+    size_by_key = {o.key: o.size for o in page.contents}
+    keys = list(size_by_key)
+    step = run.pacer.batch_size
+    run.last_errors = []
+    for i in range(0, len(keys), step):
+        batch = keys[i : i + step]
+        try:
+            result = await asyncio.to_thread(client.delete_objects, bucket, batch)
+        except S3Error as exc:
+            # Keys Garage deleted server-side won't come back; the re-list counts them.
+            run.pending.update((k, size_by_key[k]) for k in batch)
+            run.last_transport = str(exc)
+            return run.pacer.on_failure(exc, len(batch))
+        run.pacer.on_answered()
+        run.last_errors.extend(
+            {"Key": err.key, "Code": err.code, "Message": err.message}
+            for err in result.errors
+        )
+        await run.credit(
+            len(result.deleted), sum(size_by_key.get(k, 0) for k in result.deleted)
+        )
+    return False
+
+
+def _settle_pending(pending: dict[str, int], page: ListResult) -> dict[str, int]:
+    """Pop and return the pending keys ``page`` proves gone. A key on the page
+    is dropped (a resend counts it, so it never counts twice); one past a
+    truncated page's last key stays (keys list in byte order, as ``str`` sorts).
+    """
+    present = {o.key for o in page.contents}
+    last = page.contents[-1].key if page.is_truncated and page.contents else None
+    credited: dict[str, int] = {}
+    for k in list(pending):
+        if k in present:
+            del pending[k]
+        elif last is None or k <= last:
+            credited[k] = pending.pop(k)
+    return credited
 
 
 async def _count_unfinished_uploads(client: GarageS3Client, bucket: str) -> int | None:

@@ -91,11 +91,17 @@ class S3Error(Exception):
     """Raised when an S3 operation fails: a Garage HTTP error or a transport failure."""
 
     def __init__(
-        self, message: str, status: int | None = None, code: str | None = None
+        self,
+        message: str,
+        status: int | None = None,
+        code: str | None = None,
+        retry_after_s: float | None = None,
     ) -> None:
         super().__init__(message)
         self.status = status
         self.code = code
+        # Seconds the server asked us to wait (Retry-After), None when it named none.
+        self.retry_after_s = retry_after_s
 
 
 class S3AuthError(S3Error):
@@ -359,6 +365,7 @@ class GarageS3Client:
             response = conn.getresponse()
             response_body = response.read()
             status = response.status
+            retry_after = response.getheader("Retry-After")
         except (OSError, http.client.HTTPException) as exc:
             # Transport failures join the S3Error taxonomy so callers' declared
             # failure contracts hold; a raw OSError must never escape the client.
@@ -373,7 +380,18 @@ class GarageS3Client:
         full_message = f"{method} {path} -> HTTP {status}: {code or 'Unknown'}: {message or 'no message'}"
         if status in (401, 403):
             raise S3AuthError(full_message, status=status, code=code)
-        raise S3Error(full_message, status=status, code=code)
+        raise S3Error(
+            full_message,
+            status=status,
+            code=code,
+            retry_after_s=_retry_after_seconds(retry_after),
+        )
+
+
+def _retry_after_seconds(value: str | None) -> float | None:
+    """Whole seconds from a Retry-After header; an HTTP date or anything else is None."""
+    value = (value or "").strip()
+    return float(value) if value.isascii() and value.isdigit() else None
 
 
 def _build_delete_xml(keys: list[str]) -> bytes:
