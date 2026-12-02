@@ -147,9 +147,13 @@ digest}` list that each integration fills from its own report (the public
 schema names the shape, never a product), `boot_id`, `agent_started_at`,
 `signoff_sealed`, and `in_flight` request ids (ids only, never params).
 Required means present, never non-empty: `components: []`,
-`integrations: {}`. A digest mismatch refuses commands, never the
-connection; the node stays visible as "contract mismatch: agent X, control
-plane Y".
+`integrations: {}`. ~~A digest mismatch refuses commands, never the
+connection;~~ A digest the control plane does not accept refuses commands,
+never the connection. It accepts its pin's digest and, when that pin declares
+one, the single previous digest it replaced, so decision 12's
+control-plane-first rollout pauses no node; an undeclared mismatch still
+refuses (amended 2026-12-02). The node stays visible as "contract mismatch:
+agent X, control plane Y".
 
 The digest is the same release-owned declaration catalog on both ends, not
 node-local configuration or installed adapters. External adapters retain their
