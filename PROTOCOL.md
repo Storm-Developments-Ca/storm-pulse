@@ -83,6 +83,12 @@ refuses comes back as `events.batch.nack` with a reason: the agent drops it
 (a malformed batch would be malformed again) and emits one `events_nacked`
 with the batch id, the count and the reason, capped at 500 characters.
 
+A log group that read its source and found nothing sends an empty `log.batch`
+once it has sent nothing for an hour. A read that could not run sends no batch: it emits `logs` /
+`log_read_failed` (`group`, `failure_reason`) when reads start failing and
+hourly while they last, then `log_read_recovered`. A `log.batch.ack` naming no
+pending batch emits `log_batch_ack_unknown` with a `count`, at most hourly.
+
 The command contract is typed end to end. `command.request` params are JSON
 values, not strings: a string is held to its `pattern`, an object or array to
 its `schema`, either to `max_bytes` (UTF-8 bytes of a string, canonical JSON

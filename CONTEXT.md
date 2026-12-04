@@ -189,6 +189,18 @@ A streaming Docker source restarting its follow from the checkpoint because a
 batch it read was lost unACKed. Lines after the checkpoint ship again: at
 least once, never skipped.
 
+**Quiet batch**:
+An empty `log.batch` a log group sends when its source was read and held
+nothing new, at most once an hour. It means "read and empty", never "could not
+read".
+_Avoid_: heartbeat (that is the agent's, not a group's)
+
+**Read failure**:
+A log read that could not run: the source, or the tool that reads it, was not
+there or did not answer. Said as an event with a reason from a closed list,
+never as a batch.
+_Avoid_: empty read (an empty read ran)
+
 ## Privacy by design
 
 Pulse is built so the agent has almost nothing to hold and therefore

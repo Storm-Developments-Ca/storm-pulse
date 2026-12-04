@@ -1,9 +1,8 @@
 """Function 18: every tailer is held to the cursor contract.
 
-Guards two log-cursor defects: a wholly filtered read that never advanced the
-checkpoint, and an ACK applied to the wrong file generation or range. A
-class defining ``confirm_shipped`` moves a checkpoint on an ACK, so it belongs
-in ``TAILERS`` of the cursor-contract suite. Both sides are read by AST.
+Guards a filtered read that never advanced the checkpoint and an ACK applied to
+the wrong generation or range. A class defining ``confirm_shipped`` belongs in
+the suite's ``TAILERS``; a ``Protocol`` moves nothing and is skipped. By AST.
 """
 
 from __future__ import annotations
@@ -26,6 +25,17 @@ def _defines_confirm(node: ast.ClassDef) -> bool:
     return "confirm_shipped" in methods
 
 
+def _is_protocol(node: ast.ClassDef) -> bool:
+    """True when ``Protocol`` is a direct base: ``Protocol``, ``typing.Protocol``, ``Protocol[T]``."""
+    for base in node.bases:
+        target = base.value if isinstance(base, ast.Subscript) else base
+        if isinstance(target, ast.Attribute) and target.attr == "Protocol":
+            return True
+        if isinstance(target, ast.Name) and target.id == "Protocol":
+            return True
+    return False
+
+
 def _classes(path: Path) -> Iterator[ast.ClassDef]:
     """Every class defined anywhere in one source file."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -38,7 +48,7 @@ def _confirming_classes() -> list[str]:
         f"{path.relative_to(ROOT).as_posix()}:{node.name}"
         for path in sorted((ROOT / "stormpulse").rglob("*.py"))
         for node in _classes(path)
-        if _defines_confirm(node)
+        if _defines_confirm(node) and not _is_protocol(node)
     ]
 
 

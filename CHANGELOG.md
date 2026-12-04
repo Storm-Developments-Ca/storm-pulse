@@ -65,6 +65,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   changes a pool and needs OpenZFS 2.3 or newer (ADR CORE-013). This adds an
   Integration, an event source and a command, so both the integrations digest
   and the contract digest move: update the control plane first, then the agents.
+- **A log group says whether its source was quiet or could not be read.** A
+  group whose read runs and finds nothing, and that has sent no batch for an
+  hour, sends an empty `log.batch` (a quiet batch). A read that cannot run sends
+  no batch: it emits `logs` / `log_read_failed` with the group and a reason from
+  a closed list (`source_missing`, `tool_missing`, `tool_failed`,
+  `read_timed_out`, `read_error`) when reads start failing and at most hourly
+  while they last, then one `log_read_recovered` once reads have run a clean
+  minute (ADR CORE-015). A
+  `log.batch.ack` naming no pending batch now also emits
+  `log_batch_ack_unknown` with a count, at most hourly. These are new event
+  kinds, so the contract digest moves with the entries above.
 
 ### Changed
 
@@ -73,6 +84,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shape from the registry. Garage's shape and the v1 digest are byte-identical.
 
 ### Fixed
+
+- **A filtered backlog drains at once.** A read whose lines all missed the
+  group's filter and filled its cap waited the full ship interval before the
+  next read, so a group drained one batch of filtered lines an interval. Once
+  that range is checkpointed, the next read now starts at once.
 
 - **Presigned S3 requests reach the access log.** Garage writes `(key ...)` on a
   request line only when the key came in the `Authorization` header, so a

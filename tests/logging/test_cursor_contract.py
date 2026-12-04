@@ -26,9 +26,11 @@ import pytest
 from stormpulse.agent.log_batches import PendingBatches
 from stormpulse.config import LogGroupConfig
 from stormpulse.logging.docker_tailer import DockerTailer, StreamingDockerTailer
+from stormpulse.logging.outcome import Empty, Failed
 from stormpulse.logging.positions import LogPositionStore
 from stormpulse.logging.shipper import Batch, LogShipper
 from stormpulse.logging.tailer import JournaldTailer, LogTailer
+from stormpulse.protocol.reasons import ReadFailureReason
 
 # Every class defining confirm_shipped belongs here.
 TAILERS = (LogTailer, DockerTailer, StreamingDockerTailer, JournaldTailer)
@@ -36,6 +38,7 @@ TAILERS = (LogTailer, DockerTailer, StreamingDockerTailer, JournaldTailer)
 _DOCKER_SEED = "2026-01-01T00:00:00.000000Z"
 
 # Prints the container's records at or after --since; --follow prints later ones.
+# A container whose record file is gone fails as docker does, on stderr, exit 1.
 _FAKE_DOCKER = """\
 import sys, time
 from pathlib import Path
@@ -43,6 +46,8 @@ args = sys.argv[1:]
 since = args[args.index("--since") + 1]
 path, seen = Path({root!r}) / (args[-1] + ".log"), 0
 for _ in range(3000 if "--follow" in args else 1):
+    if not path.exists():
+        sys.exit("Error response from daemon: No such container: " + args[-1])
     lines = path.read_text().split(chr(10))[:-1]  # complete lines only
     for line in lines[seen:]:
         if line[:27] >= since:
@@ -91,13 +96,19 @@ class Loop:
     pending: PendingBatches
     issued: list[tuple[Batch, str]] = field(default_factory=list)
 
-    def collect_batch(self) -> Batch | None:
-        batch = self.shipper.collect_batch(pending=self.pending.receipts())
-        if batch is not None:
+    def read(self) -> Batch | Empty | Failed:
+        """One read's outcome; a batch goes pending as the loop ships it."""
+        outcome = self.shipper.collect_batch(pending=self.pending.receipts())
+        if isinstance(outcome, Batch):
             batch_id = str(uuid.uuid4())
-            self.issued.append((batch, batch_id))
-            self.pending.add(batch_id, batch.receipt)
-        return batch
+            self.issued.append((outcome, batch_id))
+            self.pending.add(batch_id, outcome.receipt)
+        return outcome
+
+    def collect_batch(self) -> Batch | None:
+        """The batch, or None for any read that ships nothing: what the cursor cases assert."""
+        outcome = self.read()
+        return outcome if isinstance(outcome, Batch) else None
 
     def ack(self, batch: Batch) -> None:
         """Resolve the batch, then confirm even a duplicate: the tailer must refuse it."""
@@ -122,6 +133,9 @@ class Source:
     tailer_cls: type[Any]
     write: Callable[[list[str]], None]
     rotate: Callable[[str], None]
+    # Takes the source away; ``broken`` is the reason a read must then give.
+    break_source: Callable[[], None]
+    broken: ReadFailureReason
 
     def shipper(self) -> Loop:
         """A fresh tailer over the same store: what an agent restart builds."""
@@ -219,7 +233,15 @@ def _file_source(world: World, group: LogGroupConfig) -> Source:
         else:
             path.write_text("")  # truncation in place keeps the inode
 
-    return Source(world, group, LogTailer, write, rotate)
+    return Source(
+        world,
+        group,
+        LogTailer,
+        write,
+        rotate,
+        path.unlink,
+        ReadFailureReason.SOURCE_MISSING,
+    )
 
 
 def _journal_record(cursor: str, timestamp: str, message: str) -> str:
@@ -246,7 +268,16 @@ def _journald_source(world: World, group: LogGroupConfig) -> Source:
             ],
         )
 
-    return Source(world, group, JournaldTailer, write, _no_generation(JournaldTailer))
+    # The stand-in cannot seek a cursor in a journal that is gone: journalctl exits 1.
+    return Source(
+        world,
+        group,
+        JournaldTailer,
+        write,
+        _no_generation(JournaldTailer),
+        records.unlink,
+        ReadFailureReason.TOOL_FAILED,
+    )
 
 
 def _docker_source(
@@ -266,7 +297,15 @@ def _docker_source(
             ],
         )
 
-    return Source(world, group, tailer_cls, write, _no_generation(tailer_cls))
+    return Source(
+        world,
+        group,
+        tailer_cls,
+        write,
+        _no_generation(tailer_cls),
+        records.unlink,
+        ReadFailureReason.TOOL_FAILED,
+    )
 
 
 def make_source(
@@ -290,6 +329,13 @@ def _ack(loop: Loop, batch: Batch) -> None:
     loop.ack(batch)
 
 
+def _checkpoint(world: World, src: Source) -> tuple[object, ...]:
+    """Every position the store holds for the group, whichever kind wrote it."""
+    name = src.group.name
+    store = world.store
+    return (store.checkpoint(name), store.get_docker_ts(name), store.get_cursor(name))
+
+
 def _first_unacked(written: list[str], acked: set[str]) -> str:
     return next(m for m in written if m not in acked)
 
@@ -305,6 +351,68 @@ def _cases(**xfail: str) -> list[Any]:
         if cls.__name__ in xfail
         else pytest.param(cls, id=cls.__name__)
         for cls in TAILERS
+    ]
+
+
+# A read says what it found: lines, nothing new, or that it could not run.
+
+
+@pytest.mark.parametrize("tailer_cls", _cases())
+def test_a_reader_that_rereads_its_unacked_range_never_claims_to_read_ahead(
+    world: World, tailer_cls: type[Any]
+) -> None:
+    """``reads_ahead`` is the only thing that releases the log loop's hold, so
+    a pull reader claiming it ships its in-flight range twice."""
+    src = make_source(world, tailer_cls, limit=2)
+    src.write(["l1"])
+    loop = src.shipper()
+    first = loop.collect_batch()
+    assert _messages(first) == ["l1"]
+    rereads = _messages(loop.collect_batch()) == ["l1"]
+    assert loop.shipper.tailer.reads_ahead is not rereads
+
+
+@pytest.mark.parametrize("tailer_cls", _cases())
+def test_a_read_that_cannot_run_says_it_failed_and_moves_nothing(
+    world: World, tailer_cls: type[Any]
+) -> None:
+    src = make_source(world, tailer_cls, limit=2)
+    src.write(["l1"])
+    shipper = src.shipper()
+    first = shipper.collect_batch()
+    assert first is not None
+    _ack(shipper, first)
+    before = _checkpoint(world, src)
+    src.break_source()
+    assert shipper.read() == Failed(src.broken)
+    assert _checkpoint(world, src) == before
+
+
+@pytest.mark.parametrize("tailer_cls", _cases())
+def test_a_read_that_finds_nothing_new_says_empty(
+    world: World, tailer_cls: type[Any]
+) -> None:
+    src = make_source(world, tailer_cls, limit=2)
+    src.write(["l1"])
+    shipper = src.shipper()
+    first = shipper.collect_batch()
+    assert first is not None
+    _ack(shipper, first)
+    # Standing where the ACK left it: a quiet batch's zero-width range.
+    assert shipper.read() == Empty(at=first.to_position)
+
+
+@pytest.mark.parametrize("tailer_cls", _cases())
+def test_a_wholly_filtered_read_that_fills_its_cap_says_more(
+    world: World, tailer_cls: type[Any]
+) -> None:
+    src = make_source(world, tailer_cls, filt="needle", limit=2)
+    src.write(["skip1", "skip2", "skip3"])
+    shipper = src.shipper()
+    outcomes = [shipper.read(), shipper.read()]
+    assert [(type(o), getattr(o, "more", None)) for o in outcomes] == [
+        (Empty, True),
+        (Empty, False),
     ]
 
 

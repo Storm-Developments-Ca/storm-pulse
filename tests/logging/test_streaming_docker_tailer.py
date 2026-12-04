@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
+import dataclasses
 import errno
 import fcntl
 import os
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from stormpulse.config import LogGroupConfig
 from stormpulse.logging.docker_tailer import StreamingDockerTailer
+from stormpulse.logging.outcome import ReadFailed
 from stormpulse.logging.positions import LogPositionStore
+from stormpulse.protocol.reasons import ReadFailureReason
 
 
 def _make_docker_group(name: str = "web", container: str = "web") -> LogGroupConfig:
@@ -40,16 +46,17 @@ class _FakeProc:
     alive: bool = True
     terminated: bool = False
     killed: bool = False
+    code: int = 0  # the exit status once dead
 
     def __post_init__(self) -> None:
         self.stdout = MagicMock()
         self.stdout.fileno = MagicMock(return_value=self.read_fd)
 
     def poll(self) -> int | None:
-        return None if self.alive else 0
+        return None if self.alive else self.code
 
     def wait(self, timeout: float | None = None) -> int:
-        return 0
+        return self.code
 
     def terminate(self) -> None:
         self.terminated = True
@@ -538,21 +545,27 @@ def test_docker_binary_missing(tmp_path: Path) -> None:
     group = _make_docker_group()
     tailer = StreamingDockerTailer(group, store)
 
-    with patch(
-        "stormpulse.logging.docker_tailer.subprocess.Popen",
-        side_effect=FileNotFoundError,
+    with (
+        patch(
+            "stormpulse.logging.docker_tailer.subprocess.Popen",
+            side_effect=FileNotFoundError,
+        ),
+        pytest.raises(ReadFailed) as failed,
     ):
-        lines, receipt = tailer.read_new_lines(max_lines=10)
-        from_ts, to_ts = receipt.from_position, receipt.to_position
+        tailer.read_new_lines(max_lines=10)
 
-    assert lines == []
-    assert from_ts == to_ts == "2026-04-15T13:00:00.000000Z"
+    assert failed.value.reason is ReadFailureReason.TOOL_MISSING
+    assert store.get_docker_ts("web") == "2026-04-15T13:00:00.000000Z"
     assert tailer._proc is None
+    # Throttled, not respawned: still down, still the same reason.
+    with pytest.raises(ReadFailed) as again:
+        tailer.read_new_lines(max_lines=10)
+    assert again.value.reason is ReadFailureReason.TOOL_MISSING
     store.close()
 
 
 def test_read_new_lines_never_raises(tmp_path: Path) -> None:
-    """Any OSError on the pipe collapses to an empty result, not a crash."""
+    """An OSError reading a live follow's pipe returns what was read, not a crash."""
     store = LogPositionStore(tmp_path / "pos.db")
     store.set_docker_ts("web", "web", "2026-04-15T13:00:00.000000Z")
     group = _make_docker_group()
@@ -577,3 +590,138 @@ def test_read_new_lines_never_raises(tmp_path: Path) -> None:
         os.close(r)
     assert lines == []
     store.close()
+
+
+# ---------------------------------------------------------------------------
+# A follow that cannot be read says why
+# ---------------------------------------------------------------------------
+
+
+def _dead_and_throttled(tmp_path: Path, code: int) -> StreamingDockerTailer:
+    """A tailer whose follow has exited with ``code`` and may not respawn yet."""
+    store = LogPositionStore(tmp_path / "pos.db")
+    store.set_docker_ts("web", "web", "2026-04-15T13:00:00.000000Z")
+    tailer = StreamingDockerTailer(_make_docker_group(), store)
+    r, w = _make_pipe_nonblocking()
+    os.close(w)
+    _inject_fake_proc(tailer, _FakeProc(read_fd=r, alive=False, code=code))
+    tailer._last_respawn_attempt = time.monotonic()
+    return tailer
+
+
+def test_a_follow_that_exited_in_error_says_tool_failed_until_it_respawns(
+    tmp_path: Path,
+) -> None:
+    tailer = _dead_and_throttled(tmp_path, code=1)
+    for _ in range(2):  # the death, then the throttled read after it
+        with pytest.raises(ReadFailed) as failed:
+            tailer.read_new_lines(max_lines=10)
+        assert failed.value.reason is ReadFailureReason.TOOL_FAILED
+    assert tailer._proc is None
+
+
+@pytest.mark.parametrize("code", [0, -9], ids=["clean-exit", "killed"])
+def test_a_follow_that_ended_without_error_reads_empty_until_it_respawns(
+    tmp_path: Path, code: int
+) -> None:
+    tailer = _dead_and_throttled(tmp_path, code=code)
+    lines, receipt = tailer.read_new_lines(max_lines=10)
+    assert lines == []
+    assert receipt.from_position == receipt.to_position
+
+
+@pytest.mark.parametrize(
+    ("popen", "fcntl_error", "reason"),
+    [
+        pytest.param(
+            PermissionError(13, "denied"),
+            None,
+            ReadFailureReason.READ_ERROR,
+            id="spawn",
+        ),
+        pytest.param(None, OSError(5, "io"), ReadFailureReason.READ_ERROR, id="pipe"),
+    ],
+)
+def test_a_follow_that_cannot_start_says_read_error(
+    tmp_path: Path,
+    popen: OSError | None,
+    fcntl_error: OSError | None,
+    reason: ReadFailureReason,
+) -> None:
+    store = LogPositionStore(tmp_path / "pos.db")
+    store.set_docker_ts("web", "web", "2026-04-15T13:00:00.000000Z")
+    tailer = StreamingDockerTailer(_make_docker_group(), store)
+    r, w = _make_pipe_nonblocking()
+    fake = _FakeProc(read_fd=r)
+    try:
+        with (
+            patch(
+                "stormpulse.logging.docker_tailer.subprocess.Popen",
+                side_effect=popen,
+                return_value=fake,
+            ),
+            patch(
+                "stormpulse.logging.docker_tailer.fcntl.fcntl",
+                side_effect=fcntl_error,
+                return_value=0,
+            ),
+            pytest.raises(ReadFailed) as failed,
+        ):
+            tailer.read_new_lines(max_lines=10)
+    finally:
+        os.close(w)
+        os.close(r)
+    assert failed.value.reason is reason
+    assert tailer._proc is None
+    store.close()
+
+
+def test_docker_s_own_complaint_never_ships_as_a_container_line(
+    tmp_path: Path,
+) -> None:
+    """stderr merges into stdout: a follow that exits in error keeps its
+    timestamped container lines and drops docker's untimestamped error text."""
+    docker = tmp_path / "docker"
+    docker.write_text(
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        "print('2026-04-15T13:00:01.000000Z real', flush=True)\n"
+        "sys.exit('Error response from daemon: No such container: web')\n"
+    )
+    docker.chmod(0o755)
+    store = LogPositionStore(tmp_path / "pos.db")
+    store.set_docker_ts("web", "web", "2026-04-15T13:00:00.000000Z")
+    group = dataclasses.replace(_make_docker_group(), docker_binary=str(docker))
+    tailer = StreamingDockerTailer(group, store)
+    try:
+        lines, _ = tailer.read_new_lines(max_lines=10)
+        assert lines == ["2026-04-15T13:00:01.000000Z real"]
+        with pytest.raises(ReadFailed) as failed:  # down, and throttled
+            tailer.read_new_lines(max_lines=10)
+        assert failed.value.reason is ReadFailureReason.TOOL_FAILED
+    finally:
+        tailer.close()
+        store.close()
+
+
+def test_a_follow_that_closed_its_output_but_lingers_is_ended_not_leaked(
+    tmp_path: Path,
+) -> None:
+    class _Lingering(_FakeProc):
+        def wait(self, timeout: float | None = None) -> int:
+            raise subprocess.TimeoutExpired("docker", timeout or 0)
+
+    store = LogPositionStore(tmp_path / "pos.db")
+    tailer = StreamingDockerTailer(_make_docker_group(), store)
+    r, w = _make_pipe_nonblocking()
+    lingering = _Lingering(read_fd=r)
+    try:
+        _inject_fake_proc(tailer, lingering)
+        tailer._ended = True
+        assert tailer._container_lines(["x"]) == ["x"]
+    finally:
+        os.close(w)
+        os.close(r)
+        store.close()
+    assert lingering.terminated
+    assert tailer._proc is None

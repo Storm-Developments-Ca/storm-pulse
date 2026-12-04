@@ -37,7 +37,7 @@ from stormpulse.logging import (
     LogTailer,
     StreamingDockerTailer,
 )
-from stormpulse.logging.shipper import AnyTailer
+from stormpulse.logging.reader import LogReader
 from stormpulse.sdk import command_specs_digest
 
 logger = logging.getLogger(__name__)
@@ -221,7 +221,7 @@ def build_agent_dependencies(
         for group in config.log_groups:
             if not group.enabled:
                 continue
-            tailer: AnyTailer
+            tailer: LogReader
             if group.source_type == "docker_stream":
                 streaming = StreamingDockerTailer(group, log_position_store)
                 streaming_tailers.append(streaming)

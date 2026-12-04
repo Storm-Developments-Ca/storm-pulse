@@ -19,8 +19,10 @@ import threading
 from collections.abc import Callable, Collection
 
 from stormpulse.config import LogGroupConfig
+from stormpulse.logging.outcome import ReadFailed
 from stormpulse.logging.positions import LogPositionStore
 from stormpulse.logging.receipt import FileGeneration, Receipt, holds_back
+from stormpulse.protocol.reasons import ReadFailureReason
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +69,9 @@ def _holds(fd: int, st: os.stat_result, gen: FileGeneration) -> bool:
 class LogTailer:
     """Tail a single log file with persisted position and rotation detection."""
 
+    # A pull read: the log loop holds it while its batch is in flight.
+    reads_ahead = False
+
     def __init__(self, group: LogGroupConfig, position_store: LogPositionStore) -> None:
         self._group = group
         self._store = position_store
@@ -86,6 +91,7 @@ class LogTailer:
         The receipt's range runs from the start offset to just past the last
         line read; its generation names the file read. Nothing is stored until
         ``confirm_shipped`` is handed that receipt after the batch is ACKed.
+        Raises ``ReadFailed`` when the file is missing or the OS refuses the read.
         """
         path = self._group.source_path
         capped = min(max_lines, MAX_LINES_PER_INTERVAL)
@@ -103,10 +109,10 @@ class LogTailer:
                 end = f.tell()
                 generation = _generation(f.fileno(), st.st_ino, end)
         except FileNotFoundError:
-            return ([], self._receipt(None, 0, 0))
+            raise ReadFailed(ReadFailureReason.SOURCE_MISSING) from None
         except OSError as exc:
             logger.warning("Failed reading %s: %s", path, exc)
-            return ([], self._receipt(None, start, start))
+            raise ReadFailed(ReadFailureReason.READ_ERROR) from None
         return (lines, self._receipt(generation, start, end))
 
     def _resume_point(self, fd: int, st: os.stat_result) -> int:
@@ -183,9 +189,11 @@ class JournaldTailer:
 
     The position is the journal's own cursor, so no offset or rotation to
     track. A unit needs no log file setup, and the journal adds timestamps.
-    Run via ``asyncio.to_thread``. Never raises: every failure is an empty
-    batch, matching ``DockerTailer``.
+    Run via ``asyncio.to_thread``.
     """
+
+    # A pull read: the log loop holds it while its batch is in flight.
+    reads_ahead = False
 
     def __init__(self, group: LogGroupConfig, position_store: LogPositionStore) -> None:
         self._group = group
@@ -202,8 +210,8 @@ class JournaldTailer:
             *args,
         ]
 
-    def _spawn(self, args: list[str]) -> subprocess.Popen[str] | None:
-        """One journalctl, its output piped; None when the binary is missing."""
+    def _spawn(self, args: list[str]) -> subprocess.Popen[str]:
+        """One journalctl, its output piped; ``ReadFailed`` when the binary is missing."""
         try:
             return subprocess.Popen(
                 self._argv(args),
@@ -217,16 +225,15 @@ class JournaldTailer:
                 "journalctl not found for group %s; journald groups need systemd",
                 self._group.name,
             )
-            return None
+            raise ReadFailed(ReadFailureReason.TOOL_MISSING) from None
 
     def _records(self, args: list[str], limit: int) -> list[str]:
         """Up to ``limit`` records from one journalctl run, taken as it prints them
         and stopped there, so a read costs one batch however deep the backlog.
-        Empty when journalctl cannot run or fails. A kill, ours at the cap or the
-        deadline's, keeps what was read: the receipt ends at the last record taken."""
+        ``ReadFailed`` when journalctl cannot run, fails, or times out with nothing.
+        A kill, ours at the cap or the deadline's, keeps what was read: the
+        receipt ends at the last record taken."""
         proc = self._spawn(args)
-        if proc is None:
-            return []
         timed_out = threading.Event()
 
         def expire() -> None:
@@ -252,6 +259,8 @@ class JournaldTailer:
                 self._group.name,
                 len(records),
             )
+            if not records:
+                raise ReadFailed(ReadFailureReason.READ_TIMED_OUT)
         elif proc.returncode not in (0, -signal.SIGKILL):
             logger.warning(
                 "journalctl failed for group %s (exit %d): %s",
@@ -259,7 +268,7 @@ class JournaldTailer:
                 proc.returncode,
                 error,
             )
-            return []
+            raise ReadFailed(ReadFailureReason.TOOL_FAILED)
         return records
 
     @staticmethod
@@ -278,7 +287,8 @@ class JournaldTailer:
         return Receipt(self._group.name, self._group.unit, None, from_cursor, to_cursor)
 
     def _seed(self) -> None:
-        """Store the newest record's cursor; an empty journal stays unseeded, retried next interval."""
+        """Store the newest record's cursor; an empty journal stays unseeded, retried
+        next interval. A seed that cannot run raises ``ReadFailed``."""
         seed = self._records(["--lines", "1"], 1)
         cursor = self._cursor_of(seed[-1]) if seed else ""
         if cursor:

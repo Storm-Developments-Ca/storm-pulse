@@ -17,6 +17,7 @@ from stormpulse.agent.event_spool import SpoolFeeder, spool_feeders
 from stormpulse.agent.identity import boot_id, started_at
 from stormpulse.agent.integrations_runtime import IntegrationRuntime
 from stormpulse.agent.log_batches import PendingBatches
+from stormpulse.agent.log_watch import LogGroupWatch, UnknownAcks
 from stormpulse.agent.metadata import build_commands_metadata, strip_binary_path
 from stormpulse.agent.session import SessionCompatibility
 from stormpulse.agent.ssl_context import create_ssl_context
@@ -78,6 +79,9 @@ class Agent:
         # Kept across sessions so a reconnect never re-reads a buffered segment.
         self.event_spools: dict[str, SpoolFeeder] = spool_feeders(self.integrations)
         self.pending_batches = PendingBatches()
+        # Outlives a session: a reconnect neither repeats a failure event nor forgets one.
+        self.log_watch = LogGroupWatch()
+        self.unknown_log_acks = UnknownAcks()
         # One JobManager per active connection. Recreated on reconnect;
         # jobs do not survive across connections.
         self.job_manager: JobManager | None = None

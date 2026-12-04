@@ -733,10 +733,38 @@ async def test_log_batch_ack_missing_batch_id(agent: Agent) -> None:
     await acks.handle_log_batch_ack(agent, AsyncMock(), env)
 
 
+def _unknown_ack_events() -> list[dict[str, Any]]:
+    return [
+        e for e in events.buffer().drain("b") if e["kind"] == "log_batch_ack_unknown"
+    ]
+
+
 @pytest.mark.asyncio
-async def test_log_batch_ack_unknown_batch_is_noop(agent: Agent) -> None:
-    env = envelope(MessageType.LOG_BATCH_ACK, {"batch_id": "never-sent"}, id="x")
-    await acks.handle_log_batch_ack(agent, AsyncMock(), env)
+async def test_unknown_log_batch_acks_are_one_event_with_a_count_not_one_each(
+    agent: Agent,
+) -> None:
+    """The first says so at once; the rest inside the hour are held for the count."""
+    for n in range(3):
+        env = envelope(MessageType.LOG_BATCH_ACK, {"batch_id": f"never-{n}"}, id="x")
+        await acks.handle_log_batch_ack(agent, AsyncMock(), env)
+    [event] = _unknown_ack_events()
+    assert {k: v for k, v in event.items() if k not in {"ts", "seq"}} == {
+        "source": "logs",
+        "kind": "log_batch_ack_unknown",
+        "count": 1,
+    }
+    assert agent.unknown_log_acks.seen() == 0  # two held, plus this one
+
+
+@pytest.mark.asyncio
+async def test_a_known_or_quiet_batchs_ack_is_not_unknown(agent: Agent) -> None:
+    agent.shippers["grp"] = MagicMock()
+    agent.pending_batches.add("bid-1", Receipt("grp", "c", None, "t0", "t1"))
+    agent.pending_batches.add_quiet("bid-q", "grp")
+    for bid in ("bid-1", "bid-q"):
+        env = envelope(MessageType.LOG_BATCH_ACK, {"batch_id": bid}, id="x")
+        await acks.handle_log_batch_ack(agent, AsyncMock(), env)
+    assert _unknown_ack_events() == []
 
 
 @pytest.mark.asyncio
@@ -751,6 +779,24 @@ async def test_log_batch_ack_advances_position(agent: Agent) -> None:
 
     fake_shipper.confirm.assert_called_once_with(receipt)
     assert "bid-1" not in agent.pending_batches
+
+
+@pytest.mark.asyncio
+async def test_a_quiet_batchs_ack_resolves_it_without_a_confirm_or_a_word(
+    agent: Agent, caplog: pytest.LogCaptureFixture
+) -> None:
+    """It read no range: no confirm to refuse, and not an unknown batch either."""
+    fake_shipper = MagicMock()
+    agent.shippers["grp"] = fake_shipper
+    agent.pending_batches.add_quiet("bid-q", "grp")
+
+    env = envelope(MessageType.LOG_BATCH_ACK, {"batch_id": "bid-q"}, id="x")
+    with caplog.at_level("DEBUG", logger="stormpulse"):
+        await acks.handle_log_batch_ack(agent, AsyncMock(), env)
+
+    fake_shipper.confirm.assert_not_called()
+    assert "bid-q" not in agent.pending_batches
+    assert "log.batch.ack" not in caplog.text
 
 
 @pytest.mark.asyncio

@@ -116,3 +116,49 @@ async def test_a_prune_wakes_the_waiter_too() -> None:
     await asyncio.sleep(0.02)
     assert tracker.prune_stale(now=time.monotonic() + 1) == 1
     await asyncio.wait_for(waiter, 0.05)
+
+
+# A quiet batch: tracked until its ACK, but it read no range.
+
+
+def test_a_quiet_batch_holds_no_read_and_offers_no_receipt() -> None:
+    tracker = PendingBatches()
+    tracker.add("range", _receipt("other", 3))
+    tracker.add_quiet("q", "guard")
+    assert "q" in tracker
+    assert not tracker.in_flight("guard")
+    assert tracker.receipts() == (_receipt("other", 3),)
+    assert tracker.peek("q") is None
+
+
+def test_a_quiet_ack_pops_only_a_quiet_batch() -> None:
+    tracker = PendingBatches()
+    tracker.add("range", _receipt("guard", 3))
+    tracker.add_quiet("q", "guard")
+    assert tracker.pop_quiet("range") is False
+    assert tracker.pop_quiet("never-added") is False
+    assert "range" in tracker
+    assert tracker.pop("q") is None
+    assert "q" in tracker
+    assert tracker.pop_quiet("q") is True
+    assert "q" not in tracker
+
+
+@pytest.mark.asyncio
+async def test_a_quiet_batch_never_touches_the_groups_waiter() -> None:
+    """Sent beside a real batch of a reads-ahead group, its send, ACK and prune
+    leave the real batch's waiter to that batch alone."""
+    tracker = PendingBatches(ack_timeout_seconds=0.0)
+    tracker.released("guard").set()
+    tracker.add_quiet("q1", "guard")
+    assert tracker.released("guard").is_set()
+    tracker.add("range", _receipt("guard", 7))
+    waiter = asyncio.ensure_future(tracker.wait_released("guard"))
+    tracker.add_quiet("q2", "guard")
+    tracker.add_quiet("q3", "guard")
+    tracker.pop_quiet("q2")
+    tracker.pop("range", release=False)
+    assert tracker.prune_stale(now=time.monotonic() + 1) == 2
+    await asyncio.sleep(0.02)
+    assert not waiter.done()
+    waiter.cancel()

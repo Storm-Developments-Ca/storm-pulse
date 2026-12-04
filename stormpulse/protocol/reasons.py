@@ -1,4 +1,5 @@
-"""The closed reason vocabularies a command's terminal frame may carry (CORE-011 d9)."""
+"""The closed reason vocabularies on the wire: a command's terminal frame (CORE-011 d9)
+and a log read that could not run."""
 
 from __future__ import annotations
 
@@ -96,3 +97,15 @@ class FailureReason(StrEnum):
     UNPARSEABLE_OUTPUT = "unparseable_output"
     RESTORE_MISMATCH = "restore_mismatch"
     NO_SAMPLE_OBJECT = "no_sample_object"
+
+
+class ReadFailureReason(StrEnum):
+    """Why a log read could not run: a closed set, so a failure carries a name,
+    never stderr text or a path. Distinct from ``FailureReason``'s
+    ``read_failed`` and ``timeout``, which are a command's."""
+
+    SOURCE_MISSING = "source_missing"  # the file to read is not there
+    TOOL_MISSING = "tool_missing"  # docker or journalctl is not installed
+    TOOL_FAILED = "tool_failed"  # docker or journalctl ran and exited in error
+    READ_TIMED_OUT = "read_timed_out"  # the read hit its deadline with nothing read
+    READ_ERROR = "read_error"  # the OS refused the read, the spawn or the pipe

@@ -2073,7 +2073,7 @@
       "result": null
     }
   },
-  "contract_digest": "sha256:51d0659df6c371b2a6d050fa186f62844873a5beb5821e2407b631dabb205103",
+  "contract_digest": "sha256:67585b45730307b1db77ba68152cc7df90d79dc09f05e30ffc9c9e859dfb3d02",
   "digest": "sha256:bdd27d99784b1bbfd1f78d9a023b68ef36679f345c1ec533f7ae9c709aa4324b",
   "digest_covers": "integrations",
   "integration_events": {
@@ -2724,6 +2724,18 @@
             "quota_running",
             "retries_exhausted",
             "status"
+          ]
+        },
+        "logs": {
+          "log_batch_ack_unknown": [
+            "count"
+          ],
+          "log_read_failed": [
+            "failure_reason",
+            "group"
+          ],
+          "log_read_recovered": [
+            "group"
           ]
         },
         "signoff": {

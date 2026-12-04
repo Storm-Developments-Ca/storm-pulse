@@ -7,16 +7,19 @@ import json
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from stormpulse import events
 from stormpulse.agent import Agent, loops
+from stormpulse.agent.log_watch import LogGroupWatch, UnknownAcks
 from stormpulse.config import LogGroupConfig
 from stormpulse.garage.state_reader import GarageStateReader
 from stormpulse.integrations import Freshness
 from stormpulse.logging.positions import LogPositionStore
+from stormpulse.logging.reader import LogReader
 from stormpulse.logging.receipt import Receipt
 from stormpulse.logging.shipper import LogShipper
 from stormpulse.logging.tailer import LogTailer
@@ -329,6 +332,33 @@ async def test_events_loop_ships_the_drained_batch_and_keeps_it_in_flight(
     assert buf.ack(frame["payload"]["batch_id"]) is True
 
 
+@pytest.mark.asyncio
+async def test_events_loop_ships_unknown_acks_held_past_their_hour(
+    agent: Agent, shutdown: asyncio.Event
+) -> None:
+    """A count held inside the hour is not lost when unknown ACKs stop coming."""
+    clock = _Clock()
+    agent.unknown_log_acks = UnknownAcks(clock)
+    agent.unknown_log_acks.seen()
+    agent.unknown_log_acks.seen()
+    agent.unknown_log_acks.seen()
+    clock.at += HOUR
+    ws = AsyncMock()
+
+    async def stop_soon() -> None:
+        await asyncio.sleep(0.05)
+        shutdown.set()
+
+    await asyncio.gather(loops.events_loop(agent, ws), stop_soon())
+    [frame] = _frames(ws)
+    shipped = [
+        (e["kind"], e["count"])
+        for e in frame["payload"]["events"]
+        if e["source"] == "logs"
+    ]
+    assert shipped == [("log_batch_ack_unknown", 2)]
+
+
 def _pulse_log_group(tmp_path: Path) -> tuple[Path, LogGroupConfig]:
     """One stormpulse-format line on disk and the file group that tails it."""
     log = tmp_path / "pulse.log"
@@ -549,9 +579,59 @@ async def test_log_loop_waits_the_interval_after_a_partial_batchs_ack(
     assert len(sent) == 1
 
 
+@pytest.mark.asyncio
+async def test_log_loop_drains_a_filtered_backlog_without_waiting_the_interval(
+    agent: Agent, shutdown: asyncio.Event, tmp_path: Path
+) -> None:
+    """A filtered read moves its own Checkpoint, so no ACK comes: the loop reads
+    again at once, and a match past three full filtered reads ships in one tick."""
+    log, group = _pulse_log_group(tmp_path)
+    log.write_text('{"message": "skip"}\n' * 6 + log.read_text())
+    group = replace(group, filter_contains='"m"', max_lines_per_batch=2)
+    store = LogPositionStore(tmp_path / "pos.db")
+    agent.shippers["pulse"] = LogShipper(group, LogTailer(group, store))
+    ws = AsyncMock()
+
+    async def stop_soon() -> None:
+        await asyncio.sleep(0.2)
+        shutdown.set()
+
+    try:
+        await asyncio.gather(
+            loops.log_loop(agent, ws, "pulse", lambda: None), stop_soon()
+        )
+    finally:
+        store.close()
+    [frame] = _frames(ws)
+    assert [e["message"] for e in frame["payload"]["lines"]] == ["m"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["empty", "missing"])
+async def test_a_read_that_ships_nothing_sends_nothing(
+    agent: Agent, tmp_path: Path, source: str
+) -> None:
+    """An empty read and a failed one both reach the loop; neither is a batch."""
+    log, group = _pulse_log_group(tmp_path)
+    if source == "empty":
+        log.write_text("")
+    else:
+        log.unlink()
+    store = LogPositionStore(tmp_path / "pos.db")
+    shipper = LogShipper(group, LogTailer(group, store))
+    ws = AsyncMock()
+    try:
+        nxt = await loops._ship_one(agent, ws, shipper, "pulse", lambda: None)
+    finally:
+        store.close()
+    assert nxt is loops._Next.SLEEP
+    ws.send.assert_not_called()
+    assert len(agent.pending_batches) == 0
+
+
 def _reads_ahead_tailer(line: str) -> MagicMock:
     """A tailer that reads past its receipts, as the streaming one does."""
-    tailer = MagicMock()
+    tailer = MagicMock(spec=LogReader)
     tailer.reads_ahead = True
     tailer.read_new_lines.return_value = (
         [line],
@@ -602,3 +682,232 @@ async def test_log_loop_reads_nothing_while_the_groups_batch_is_in_flight(
     finally:
         store.close()
     ws.send.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Quiet batches and read failures
+# ---------------------------------------------------------------------------
+
+HOUR = 3600.0
+MINUTE = 60.0
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.at = 1000.0
+
+    def __call__(self) -> float:
+        return self.at
+
+
+def _watched(agent: Agent) -> _Clock:
+    """Give the agent a watch on a clock the test moves; the process starts now."""
+    clock = _Clock()
+    agent.log_watch = LogGroupWatch(clock)
+    return clock
+
+
+def _file_shipper(tmp_path: Path, *, content: str = "", filt: str = "") -> LogShipper:
+    log, group = _pulse_log_group(tmp_path)
+    log.write_text(content)
+    store = LogPositionStore(tmp_path / "pos.db")
+    return LogShipper(replace(group, filter_contains=filt), LogTailer(group, store))
+
+
+def _frames(ws: AsyncMock) -> list[dict[str, Any]]:
+    return [json.loads(call.args[0]) for call in ws.send.call_args_list]
+
+
+def _log_events() -> list[tuple[str, ...]]:
+    """Every ``logs`` event emitted since the last call, as (kind, fields...)."""
+    drained = events.buffer().drain(f"t-{id(object())}")
+    assert not [e for e in drained if e["kind"] == "dropped_events"]
+    return [
+        (e["kind"], *(e[f] for f in ("group", "failure_reason") if f in e))
+        for e in drained
+        if e["source"] == "logs"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_quiet_group_sends_one_empty_batch_an_hour(
+    agent: Agent, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Empty, with a zero-width range where the read ended; journaled as any
+    batch is; pending without a receipt, so it holds no read."""
+    clock = _watched(agent)
+    shipper = _file_shipper(tmp_path)
+    ws = AsyncMock()
+    clock.at += HOUR - 1
+    await loops._ship_one(agent, ws, shipper, "pulse", lambda: None)
+    assert _frames(ws) == []
+    clock.at += 1
+    with caplog.at_level("INFO", logger="stormpulse.agent.loops"):
+        nxt = await loops._ship_one(agent, ws, shipper, "pulse", lambda: None)
+        await loops._ship_one(agent, ws, shipper, "pulse", lambda: None)
+    assert nxt is loops._Next.SLEEP
+    [frame] = _frames(ws)
+    payload = frame["payload"]
+    assert (frame["type"], payload["group"], payload["lines"], payload["dropped"]) == (
+        "log.batch",
+        "pulse",
+        [],
+        0,
+    )
+    assert payload["from_position"] == payload["to_position"] == 0
+    assert payload["batch_id"] in agent.pending_batches
+    assert agent.pending_batches.receipts() == ()
+    assert not agent.pending_batches.in_flight("pulse")
+    assert "group=pulse lines=0 declined=0 dropped=0 duration_ms=" in caplog.text
+    clock.at += HOUR
+    await loops._ship_one(agent, ws, shipper, "pulse", lambda: None)
+    assert len(_frames(ws)) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_batch_with_lines_starts_the_quiet_hour_again(
+    agent: Agent, tmp_path: Path
+) -> None:
+    clock = _watched(agent)
+    log, group = _pulse_log_group(tmp_path)
+    store = LogPositionStore(tmp_path / "pos.db")
+    shipper = LogShipper(group, LogTailer(group, store))
+    ws = AsyncMock()
+    clock.at += HOUR
+    await loops._ship_one(agent, ws, shipper, "pulse", lambda: None)
+    [batch] = _frames(ws)
+    receipt = agent.pending_batches.pop(batch["payload"]["batch_id"])
+    assert receipt is not None and shipper.confirm(receipt)
+    clock.at += HOUR - 1
+    await loops._ship_one(agent, ws, shipper, "pulse", lambda: None)
+    assert len(_frames(ws)) == 1
+    clock.at += 1
+    await loops._ship_one(agent, ws, shipper, "pulse", lambda: None)
+    assert _frames(ws)[1]["payload"]["from_position"] == log.stat().st_size
+
+
+@pytest.mark.asyncio
+async def test_a_wholly_filtered_read_is_quiet_at_its_end(
+    agent: Agent, tmp_path: Path
+) -> None:
+    clock = _watched(agent)
+    line = '{"message": "skip"}\n'
+    shipper = _file_shipper(tmp_path, content=line, filt="needle")
+    ws = AsyncMock()
+    clock.at += HOUR
+    await loops._ship_one(agent, ws, shipper, "pulse", lambda: None)
+    [frame] = _frames(ws)
+    assert frame["payload"]["lines"] == []
+    assert frame["payload"]["from_position"] == len(line)
+    assert frame["payload"]["to_position"] == len(line)
+
+
+@pytest.mark.asyncio
+async def test_a_reader_at_no_position_yet_sends_no_quiet_batch(
+    agent: Agent, tmp_path: Path
+) -> None:
+    """journald before its seed: a receipt of empty cursors, nothing to stand at."""
+    clock = _watched(agent)
+    _, group = _pulse_log_group(tmp_path)
+    tailer = MagicMock(spec=LogReader)
+    tailer.reads_ahead = False
+    tailer.read_new_lines.return_value = ([], Receipt("pulse", "unit", None, "", ""))
+    ws = AsyncMock()
+    clock.at += HOUR
+    await loops._ship_one(agent, ws, LogShipper(group, tailer), "pulse", lambda: None)
+    ws.send.assert_not_called()
+    assert len(agent.pending_batches) == 0
+
+
+@pytest.mark.asyncio
+async def test_a_failing_read_is_said_at_its_start_hourly_and_at_its_recovery(
+    agent: Agent, tmp_path: Path
+) -> None:
+    """Never a quiet batch while failing, however long the group has been silent."""
+    clock = _watched(agent)
+    log, group = _pulse_log_group(tmp_path)
+    log.unlink()
+    store = LogPositionStore(tmp_path / "pos.db")
+    shipper = LogShipper(group, LogTailer(group, store))
+    ws = AsyncMock()
+    _log_events()
+    clock.at += HOUR
+    seen = []
+    for step in (0.0, 1.0, HOUR - 1, 0.0):
+        clock.at += step
+        await loops._ship_one(agent, ws, shipper, "pulse", lambda: None)
+        seen.append(_log_events())
+    ws.send.assert_not_called()
+    failed = ("log_read_failed", "pulse", "source_missing")
+    assert seen == [[failed], [], [failed], []]
+    log.write_text("")
+    await loops._ship_one(agent, ws, shipper, "pulse", lambda: None)
+    assert _log_events() == []  # it ran, but not yet for a clean minute
+    clock.at += MINUTE
+    await loops._ship_one(agent, ws, shipper, "pulse", lambda: None)
+    await loops._ship_one(agent, ws, shipper, "pulse", lambda: None)
+    assert _log_events() == [("log_read_recovered", "pulse")]
+
+
+@pytest.mark.asyncio
+async def test_a_source_that_returns_with_lines_ships_them_and_says_it_recovered(
+    agent: Agent, tmp_path: Path
+) -> None:
+    """The lines ship at once; the recovery is said a clean minute later."""
+    clock = _watched(agent)
+    log, group = _pulse_log_group(tmp_path)
+    content = log.read_text()
+    log.unlink()
+    store = LogPositionStore(tmp_path / "pos.db")
+    shipper = LogShipper(group, LogTailer(group, store))
+    ws = AsyncMock()
+    _log_events()
+    try:
+        await loops._ship_one(agent, ws, shipper, "pulse", lambda: None)
+        log.write_text(content)
+        await loops._ship_one(agent, ws, shipper, "pulse", lambda: None)
+        assert _log_events() == [("log_read_failed", "pulse", "source_missing")]
+        [frame] = _frames(ws)
+        assert [e["message"] for e in frame["payload"]["lines"]] == ["m"]
+        clock.at += MINUTE
+        await loops._ship_one(agent, ws, shipper, "pulse", lambda: None)
+    finally:
+        store.close()
+    assert _log_events() == [("log_read_recovered", "pulse")]
+
+
+@pytest.mark.asyncio
+async def test_a_reconnect_neither_repeats_a_failure_nor_forgets_it(
+    agent: Agent, shutdown: asyncio.Event, tmp_path: Path
+) -> None:
+    """Broken before the drop, mended during it: one failure, one recovery."""
+    clock = _watched(agent)
+    log, group = _pulse_log_group(tmp_path)
+    log.unlink()
+    store = LogPositionStore(tmp_path / "pos.db")
+    agent.shippers["pulse"] = LogShipper(group, LogTailer(group, store))
+    _log_events()
+
+    async def one_session() -> None:
+        shutdown.clear()
+
+        async def stop_soon() -> None:
+            await asyncio.sleep(0.05)
+            shutdown.set()
+
+        await asyncio.gather(
+            loops.log_loop(agent, AsyncMock(), "pulse", lambda: None), stop_soon()
+        )
+
+    try:
+        await one_session()
+        await one_session()
+        log.write_text("")
+        clock.at += MINUTE
+        await one_session()
+    finally:
+        store.close()
+    assert [kind for kind, *_ in _log_events()] == [
+        "log_read_failed",
+        "log_read_recovered",
+    ]

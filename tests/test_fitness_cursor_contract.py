@@ -70,6 +70,20 @@ def test_a_nested_async_confirm_shipped_is_named(
     ]
 
 
+@pytest.mark.parametrize("base", ["Protocol", "typing.Protocol", "Protocol[T]"])
+def test_a_protocol_declaring_confirm_shipped_is_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: str
+) -> None:
+    """A Protocol declares the method and moves nothing; its implementer is still named."""
+    source = f"class R({base}):\n    def confirm_shipped(self) -> None: ...\n"
+    source += "class Impl(R):\n    def confirm_shipped(self) -> None: ...\n"
+    _tree(tmp_path, source, "TAILERS = ()\n")
+    monkeypatch.setattr(fn18, "ROOT", tmp_path)
+    assert fn18.check_cursor_contract() == [
+        f"stormpulse/t.py:Impl: defines confirm_shipped but is not in {fn18.SUITE} TAILERS"
+    ]
+
+
 def test_the_harness_fails_on_a_cursor_contract_violation(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -10,8 +10,10 @@ from typing import Any
 import pytest
 
 from stormpulse.config import LogGroupConfig
+from stormpulse.logging.outcome import ReadFailed
 from stormpulse.logging.positions import Checkpoint, LogPositionStore
 from stormpulse.logging.tailer import LogTailer
+from stormpulse.protocol.reasons import ReadFailureReason
 
 
 def _make_group(source_path: Path, name: str = "test") -> LogGroupConfig:
@@ -27,15 +29,14 @@ def _make_group(source_path: Path, name: str = "test") -> LogGroupConfig:
     )
 
 
-def test_missing_file_returns_empty(tmp_path: Path) -> None:
+def test_a_missing_file_says_the_source_is_missing(tmp_path: Path) -> None:
     store = LogPositionStore(tmp_path / "pos.db")
     group = _make_group(tmp_path / "nonexistent.log")
     tailer = LogTailer(group, store)
-    lines, receipt = tailer.read_new_lines(max_lines=10)
-    from_pos, to_pos = receipt.from_position, receipt.to_position
-    assert lines == []
-    assert from_pos == 0
-    assert to_pos == 0
+    with pytest.raises(ReadFailed) as failed:
+        tailer.read_new_lines(max_lines=10)
+    assert failed.value.reason is ReadFailureReason.SOURCE_MISSING
+    assert "nonexistent" not in str(failed.value)
     store.close()
 
 
@@ -366,18 +367,20 @@ def test_confirm_refuses_a_receipt_no_file_read_issues(
 def test_a_failed_read_claims_no_range(
     tmp_path: Path, store: LogPositionStore, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A path that exists but will not open (a directory) warns, reads and covers nothing."""
+    """A path that exists but will not open (a directory) warns and says it failed."""
     source = tmp_path / "test.log"
     source.mkdir()
     tailer = LogTailer(_make_group(source), store)
 
-    with caplog.at_level("WARNING", logger="stormpulse.logging.tailer"):
-        lines, receipt = tailer.read_new_lines(max_lines=10)
+    with (
+        caplog.at_level("WARNING", logger="stormpulse.logging.tailer"),
+        pytest.raises(ReadFailed) as failed,
+    ):
+        tailer.read_new_lines(max_lines=10)
 
     assert "Failed reading" in caplog.text
-    assert lines == []
-    assert (receipt.from_position, receipt.to_position) == (0, 0)
-    assert not tailer.confirm_shipped(receipt)
+    assert failed.value.reason is ReadFailureReason.READ_ERROR
+    assert store.get("test") == (0, None)
 
 
 def test_a_legacy_checkpoint_without_a_head_resumes_at_its_offset(
@@ -445,12 +448,14 @@ def test_a_legacy_checkpoint_past_a_shrunk_file_restarts_at_zero(
 def test_a_missing_file_reads_nothing_without_a_warning(
     tmp_path: Path, store: LogPositionStore, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Polled every interval: an absent file is normal, not a warning per tick."""
+    """Polled every interval: an absent file goes to the caller as a failed read,
+    never to the journal as a warning per tick."""
     tailer = LogTailer(_make_group(tmp_path / "absent.log"), store)
 
-    with caplog.at_level("WARNING", logger="stormpulse.logging.tailer"):
-        lines, receipt = tailer.read_new_lines(max_lines=10)
+    with (
+        caplog.at_level("WARNING", logger="stormpulse.logging.tailer"),
+        pytest.raises(ReadFailed),
+    ):
+        tailer.read_new_lines(max_lines=10)
 
-    assert lines == []
-    assert receipt.generation is None
     assert caplog.records == []

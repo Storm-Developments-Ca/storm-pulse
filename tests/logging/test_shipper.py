@@ -11,6 +11,7 @@ import pytest
 
 from stormpulse.config import LogGroupConfig
 from stormpulse.logging.docker_tailer import DockerTailer
+from stormpulse.logging.outcome import Empty
 from stormpulse.logging.positions import LogPositionStore
 from stormpulse.logging.receipt import FileGeneration, Receipt
 from stormpulse.logging.shipper import Batch, LogShipper
@@ -47,13 +48,13 @@ def _stormpulse_line(message: str) -> str:
     )
 
 
-def test_empty_source_returns_none(tmp_path: Path) -> None:
+def test_empty_source_says_empty(tmp_path: Path) -> None:
     store = LogPositionStore(tmp_path / "pos.db")
     log = tmp_path / "t.log"
     log.touch()
     group = _make_group(log)
     shipper = LogShipper(group, LogTailer(group, store))
-    assert shipper.collect_batch() is None
+    assert shipper.collect_batch() == Empty(at=0)
     store.close()
 
 
@@ -64,7 +65,7 @@ def test_parses_valid_lines(tmp_path: Path) -> None:
     group = _make_group(log)
     shipper = LogShipper(group, LogTailer(group, store))
     batch = shipper.collect_batch()
-    assert batch is not None
+    assert isinstance(batch, Batch)
     assert len(batch.lines) == 2
     assert batch.dropped == 0
     assert batch.from_position == 0
@@ -82,7 +83,7 @@ def test_malformed_lines_counted_as_dropped(tmp_path: Path) -> None:
     group = _make_group(log)
     shipper = LogShipper(group, LogTailer(group, store))
     batch = shipper.collect_batch()
-    assert batch is not None
+    assert isinstance(batch, Batch)
     assert len(batch.lines) == 2
     assert batch.dropped == 1
     store.close()
@@ -97,7 +98,7 @@ def test_filter_contains_skips_non_matching(tmp_path: Path) -> None:
     group = _make_group(log, filter_contains="keep")
     shipper = LogShipper(group, LogTailer(group, store))
     batch = shipper.collect_batch()
-    assert batch is not None
+    assert isinstance(batch, Batch)
     assert len(batch.lines) == 1
     # Skipped lines are NOT counted as dropped (they're just not for us)
     assert batch.dropped == 0
@@ -111,13 +112,13 @@ def test_max_batch_limit_respected(tmp_path: Path) -> None:
     group = _make_group(log, max_batch=3)
     shipper = LogShipper(group, LogTailer(group, store))
     batch = shipper.collect_batch()
-    assert batch is not None
+    assert isinstance(batch, Batch)
     assert len(batch.lines) == 3
     # Remaining lines should be available on next call after confirm
     assert isinstance(batch.to_position, int)
     assert shipper.confirm(batch.receipt)
     batch2 = shipper.collect_batch()
-    assert batch2 is not None
+    assert isinstance(batch2, Batch)
     assert len(batch2.lines) == 3
     store.close()
 
@@ -147,23 +148,23 @@ def test_position_not_advanced_without_confirm(tmp_path: Path) -> None:
     group = _make_group(log)
     shipper = LogShipper(group, LogTailer(group, store))
     batch1 = shipper.collect_batch()
-    assert batch1 is not None
+    assert isinstance(batch1, Batch)
     # Without confirm, position in store is still 0
     assert store.get("test") == (0, None)
     # Re-reading returns the same lines again
     batch2 = shipper.collect_batch()
-    assert batch2 is not None
+    assert isinstance(batch2, Batch)
     assert len(batch2.lines) == len(batch1.lines)
     store.close()
 
 
-def test_all_filtered_returns_none(tmp_path: Path) -> None:
+def test_all_filtered_says_empty(tmp_path: Path) -> None:
     store = LogPositionStore(tmp_path / "pos.db")
     log = tmp_path / "t.log"
     log.write_text(_stormpulse_line("irrelevant") + "\n")
     group = _make_group(log, filter_contains="needle")
     shipper = LogShipper(group, LogTailer(group, store))
-    assert shipper.collect_batch() is None
+    assert shipper.collect_batch() == Empty(at=log.stat().st_size)
     store.close()
 
 
@@ -175,7 +176,7 @@ def test_all_dropped_ships_drop_count(tmp_path: Path) -> None:
     group = _make_group(log)
     shipper = LogShipper(group, LogTailer(group, store))
     batch = shipper.collect_batch()
-    assert batch is not None
+    assert isinstance(batch, Batch)
     assert batch.lines == []
     assert batch.dropped == 3
     store.close()
@@ -211,7 +212,7 @@ def test_shipper_with_docker_tailer(tmp_path: Path) -> None:
         )
         batch = shipper.collect_batch()
 
-    assert batch is not None
+    assert isinstance(batch, Batch)
     assert len(batch.lines) == 1
     assert isinstance(batch.to_position, str)
     assert batch.to_position > "2026-04-16T13:00:01.000000Z"
@@ -257,7 +258,7 @@ def _collect_garage(tmp_path: Path, lines: list[str]) -> Batch:
     group = _garage_group(log)
     batch = LogShipper(group, LogTailer(group, store)).collect_batch()
     store.close()
-    assert batch is not None
+    assert isinstance(batch, Batch)
     return batch
 
 
@@ -319,7 +320,7 @@ def test_garage_s3_line_stamped_with_resolved_bucket_id(tmp_path: Path) -> None:
     resolver = _resolver_for("GKaccount01", "media", "bid-media-000001")
 
     batch = shipper.collect_batch(resolver)
-    assert batch is not None
+    assert isinstance(batch, Batch)
     assert len(batch.lines) == 1
     assert batch.lines[0]["bucket_id"] == "bid-media-000001"
     store.close()
@@ -336,7 +337,7 @@ def test_garage_s3_line_unresolved_gets_empty_bucket_id(tmp_path: Path) -> None:
     resolver = _resolver_for("GKaccount01", "media", "bid-media-000001")
 
     batch = shipper.collect_batch(resolver)
-    assert batch is not None
+    assert isinstance(batch, Batch)
     assert batch.lines[0]["bucket_id"] == ""
     store.close()
 
@@ -351,7 +352,7 @@ def test_garage_s3_no_resolver_stamps_empty_bucket_id(tmp_path: Path) -> None:
     shipper = LogShipper(group, LogTailer(group, store))
 
     batch = shipper.collect_batch()
-    assert batch is not None
+    assert isinstance(batch, Batch)
     assert batch.lines[0]["bucket_id"] == ""
     store.close()
 
@@ -378,7 +379,7 @@ def test_caddy_group_ignores_resolver_though_its_rows_name_a_bucket(
     resolver = _resolver_for("GKaccount01", "media", "bid-media-000001")
 
     batch = shipper.collect_batch(resolver)
-    assert batch is not None
+    assert isinstance(batch, Batch)
     assert batch.lines[0]["bucket"] == "media"
     assert "bucket_id" not in batch.lines[0]
     store.close()
@@ -394,7 +395,7 @@ def test_non_garage_group_ignores_resolver(tmp_path: Path) -> None:
     resolver = _resolver_for("GKaccount01", "media", "bid-media-000001")
 
     batch = shipper.collect_batch(resolver)
-    assert batch is not None
+    assert isinstance(batch, Batch)
     assert "bucket_id" not in batch.lines[0]
     store.close()
 
@@ -407,7 +408,7 @@ def test_confirm_reports_and_logs_a_refused_receipt(
     group = _make_group(log)
     shipper = LogShipper(group, LogTailer(group, store))
     batch = shipper.collect_batch()
-    assert batch is not None
+    assert isinstance(batch, Batch)
     log.rename(tmp_path / "t.log.1")
     log.write_text(_stormpulse_line("new") + "\n")
 
@@ -433,30 +434,30 @@ def test_a_wholly_filtered_read_consumes_its_range_when_nothing_is_pending(
     tmp_path: Path, store: LogPositionStore
 ) -> None:
     shipper, filtered_end = _filtered_then_needle(tmp_path, store)
-    assert shipper.collect_batch(pending=()) is None
+    assert shipper.collect_batch(pending=()) == Empty(more=True, at=filtered_end)
     assert store.get("test")[0] == filtered_end
     batch = shipper.collect_batch(pending=())
-    assert batch is not None
+    assert isinstance(batch, Batch)
     assert [e["message"] for e in batch.lines] == ["needle"]
 
 
 def test_a_wholly_filtered_read_checkpoints_nothing_when_pending_is_unknown(
     tmp_path: Path, store: LogPositionStore
 ) -> None:
-    shipper, _ = _filtered_then_needle(tmp_path, store)
-    assert shipper.collect_batch() is None
+    shipper, filtered_end = _filtered_then_needle(tmp_path, store)
+    assert shipper.collect_batch() == Empty(at=filtered_end)
     assert store.get("test") == (0, None)
 
 
 def test_a_pending_receipt_below_the_filtered_end_holds_the_checkpoint(
     tmp_path: Path, store: LogPositionStore
 ) -> None:
-    shipper, _ = _filtered_then_needle(tmp_path, store)
+    shipper, filtered_end = _filtered_then_needle(tmp_path, store)
     inode = (tmp_path / "t.log").stat().st_ino
     in_flight = Receipt(
         "test", str(tmp_path / "t.log"), FileGeneration(inode, 0, b""), 0, 9
     )
-    assert shipper.collect_batch(pending=(in_flight,)) is None
+    assert shipper.collect_batch(pending=(in_flight,)) == Empty(at=filtered_end)
     assert store.get("test") == (0, None)
 
 
@@ -469,8 +470,8 @@ def test_a_batch_says_whether_its_read_filled_the_cap(tmp_path: Path) -> None:
     shipper = LogShipper(group, LogTailer(group, store))
 
     full = shipper.collect_batch()
-    assert full is not None and full.more
+    assert isinstance(full, Batch) and full.more
     assert shipper.confirm(full.receipt)
     rest = shipper.collect_batch()
-    assert rest is not None and not rest.more
+    assert isinstance(rest, Batch) and not rest.more
     store.close()

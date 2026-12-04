@@ -10,9 +10,11 @@ import pytest
 
 from stormpulse.config import LogGroupConfig
 from stormpulse.logging.docker_tailer import DockerTailer
+from stormpulse.logging.outcome import ReadFailed
 from stormpulse.logging.positions import LogPositionStore
 from stormpulse.logging.receipt import Receipt
 from stormpulse.logging.tailer import MAX_LINES_PER_INTERVAL
+from stormpulse.protocol.reasons import ReadFailureReason
 
 
 def _make_docker_group(name: str = "web", container: str = "web") -> LogGroupConfig:
@@ -81,43 +83,53 @@ def test_docker_binary_missing(tmp_path: Path) -> None:
     store.set_docker_ts("web", "web", "2026-04-15T13:00:00.000000Z")
     tailer = DockerTailer(group, store)
 
-    with patch(
-        "stormpulse.logging.docker_tailer.subprocess.run", side_effect=FileNotFoundError
+    with (
+        patch(
+            "stormpulse.logging.docker_tailer.subprocess.run",
+            side_effect=FileNotFoundError,
+        ),
+        pytest.raises(ReadFailed) as failed,
     ):
-        lines, receipt = tailer.read_new_lines(max_lines=10)
-        from_ts, to_ts = receipt.from_position, receipt.to_position
-    assert lines == []
-    assert from_ts == to_ts == "2026-04-15T13:00:00.000000Z"
+        tailer.read_new_lines(max_lines=10)
+    assert failed.value.reason is ReadFailureReason.TOOL_MISSING
+    assert store.get_docker_ts("web") == "2026-04-15T13:00:00.000000Z"
     store.close()
 
 
-def test_timeout_returns_empty(tmp_path: Path) -> None:
+def test_a_timeout_says_the_read_timed_out(tmp_path: Path) -> None:
     store = LogPositionStore(tmp_path / "pos.db")
     group = _make_docker_group()
     store.set_docker_ts("web", "web", "2026-04-15T13:00:00.000000Z")
     tailer = DockerTailer(group, store)
 
-    with patch(
-        "stormpulse.logging.docker_tailer.subprocess.run",
-        side_effect=subprocess.TimeoutExpired(cmd="docker", timeout=30),
+    with (
+        patch(
+            "stormpulse.logging.docker_tailer.subprocess.run",
+            side_effect=subprocess.TimeoutExpired(cmd="docker", timeout=30),
+        ),
+        pytest.raises(ReadFailed) as failed,
     ):
-        lines, receipt = tailer.read_new_lines(max_lines=10)
-    assert lines == []
+        tailer.read_new_lines(max_lines=10)
+    assert failed.value.reason is ReadFailureReason.READ_TIMED_OUT
     store.close()
 
 
-def test_nonzero_exit_returns_empty(tmp_path: Path) -> None:
+def test_a_nonzero_exit_says_the_tool_failed_and_carries_no_stderr(
+    tmp_path: Path,
+) -> None:
     store = LogPositionStore(tmp_path / "pos.db")
     group = _make_docker_group()
     store.set_docker_ts("web", "web", "2026-04-15T13:00:00.000000Z")
     tailer = DockerTailer(group, store)
 
-    with patch("stormpulse.logging.docker_tailer.subprocess.run") as mock_run:
+    with (
+        patch("stormpulse.logging.docker_tailer.subprocess.run") as mock_run,
+        pytest.raises(ReadFailed) as failed,
+    ):
         mock_run.return_value = _mk_result(stderr="No such container: web", rc=1)
-        lines, receipt = tailer.read_new_lines(max_lines=10)
-        from_ts, to_ts = receipt.from_position, receipt.to_position
-    assert lines == []
-    assert from_ts == to_ts
+        tailer.read_new_lines(max_lines=10)
+    assert failed.value.reason is ReadFailureReason.TOOL_FAILED
+    assert "container" not in str(failed.value)
     store.close()
 
 

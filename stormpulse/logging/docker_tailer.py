@@ -18,9 +18,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from stormpulse.config import LogGroupConfig
+from stormpulse.logging.outcome import ReadFailed
 from stormpulse.logging.positions import LogPositionStore
 from stormpulse.logging.receipt import Receipt
 from stormpulse.logging.tailer import MAX_LINES_PER_INTERVAL, consume_filtered, is_own
+from stormpulse.protocol.reasons import ReadFailureReason
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +131,9 @@ class DockerTailer:
     Caller runs this in a thread via ``asyncio.to_thread``.
     """
 
+    # A pull read: the log loop holds it while its batch is in flight.
+    reads_ahead = False
+
     def __init__(self, group: LogGroupConfig, position_store: LogPositionStore) -> None:
         self._group = group
         self._store = position_store
@@ -143,13 +148,13 @@ class DockerTailer:
 
         The receipt runs from the stored ts (seeded to "now" on first run, so no
         history replays) to one tick past the last line, or stays at ``from_ts``.
-        Never raises: every failure to run collapses to an empty batch.
+        Raises ``ReadFailed`` when docker is missing, fails, or times out.
         """
         from_ts = _docker_from_ts(self._group, self._store)
         return _docker_batch(self._group, from_ts, self._run_logs(from_ts), max_lines)
 
     def _run_logs(self, from_ts: str) -> list[str]:
-        """stdout then stderr lines of ``docker logs --since``; [] when it could not run."""
+        """stdout then stderr lines of ``docker logs --since``; ``ReadFailed`` when it could not run."""
         cmd = [
             self._group.docker_binary,
             "logs",
@@ -174,10 +179,10 @@ class DockerTailer:
                 self._group.name,
                 self._group.docker_binary,
             )
-            return []
+            raise ReadFailed(ReadFailureReason.TOOL_MISSING) from None
         except subprocess.TimeoutExpired:
             logger.warning("docker logs timed out for group %s", self._group.name)
-            return []
+            raise ReadFailed(ReadFailureReason.READ_TIMED_OUT) from None
 
         if result.returncode != 0:
             logger.warning(
@@ -186,7 +191,7 @@ class DockerTailer:
                 result.returncode,
                 result.stderr.strip()[:200],
             )
-            return []
+            raise ReadFailed(ReadFailureReason.TOOL_FAILED)
         return result.stdout.splitlines() + result.stderr.splitlines()
 
     def confirm_shipped(self, receipt: Receipt) -> bool:
@@ -242,6 +247,10 @@ class StreamingDockerTailer:
         self._lock = threading.Lock()
         # Seed so the first ever call attempts a spawn (won't be throttled).
         self._last_respawn_attempt: float = float("-inf")
+        # Why the follow is down (None: it ended cleanly or runs), and whether
+        # the last drain reached its end of output.
+        self._down: ReadFailureReason | None = None
+        self._ended = False
         # The drain window tracks ship_interval, just under it, so a busy drain
         # returns before the next tick (a fixed 9s pinned a 2s feed at ~9-11s).
         self._read_timeout = max(
@@ -254,19 +263,21 @@ class StreamingDockerTailer:
     ) -> tuple[list[str], Receipt]:
         """Drain up to ``max_lines`` lines from the running subprocess stdout.
 
-        ``from_ts``: the previous receipt's end, else the stored ts (seeded to
-        "now", as ``DockerTailer``). ``to_ts``: last line's ts plus 1µs, else
-        ``from_ts``. Lines issue a range; an open range absent from ``pending``
-        rewinds first (None never). Never raises.
-        """
+        ``from_ts``: the previous receipt's end, else the stored ts (seeded "now").
+        ``to_ts``: last line's ts plus 1µs, else ``from_ts``. An open range absent
+        from ``pending`` rewinds first (None never). Raises ``ReadFailed`` while
+        the follow is down in error: missing docker, a failed spawn, an exit."""
         with self._lock:
             if pending is not None and self._lost(pending):
                 self._rewind()
             running = self._ensure_running()  # a respawn resets _stream_ts first
+            if not running and self._down is not None:
+                raise ReadFailed(self._down)
             from_ts = self._stream_ts or _docker_from_ts(self._group, self._store)
         # Only this worker spawns or drains, so nothing respawns while unlocked.
         raw_lines = self._drain_lines(max_lines) if running else []
         with self._lock:
+            raw_lines = self._container_lines(raw_lines)
             lines, receipt = _docker_batch(self._group, from_ts, raw_lines, max_lines)
             if lines:
                 self._stream_ts = str(receipt.to_position)
@@ -329,29 +340,57 @@ class StreamingDockerTailer:
         self._terminate()
         self._last_respawn_attempt = float("-inf")
 
+    def _container_lines(self, raw_lines: list[str]) -> list[str]:
+        """The drained lines, less docker's own complaint once the follow exited in error.
+
+        stderr merges into stdout, so docker's error text arrives as a line with
+        no timestamp; every container line carries one. None left: the read failed.
+        """
+        if not self._ended or self._proc is None:
+            return raw_lines
+        failed = self._reap()
+        if failed is None:
+            return raw_lines
+        self._down = failed
+        kept = [line for line in raw_lines if _DOCKER_TS_PREFIX_RE.match(line)]
+        if not kept:
+            raise ReadFailed(failed)
+        return kept
+
+    def _reap(self) -> ReadFailureReason | None:
+        """Collect the ended follow; ``TOOL_FAILED`` when docker exited in error.
+
+        A signal (a kill, ours or not) or a clean exit is no failure: the respawn tells.
+        """
+        assert self._proc is not None
+        try:
+            code = self._proc.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            code = None
+            self._terminate()  # its output closed but it lingers: end it, never leak it
+        logger.warning(
+            "docker logs process died for group %s (exit %s)", self._group.name, code
+        )
+        self._proc = None
+        self._buffer = b""
+        return ReadFailureReason.TOOL_FAILED if code is not None and code > 0 else None
+
     def _ensure_running(self) -> bool:
-        """Start the subprocess if not running. Returns True if running."""
+        """Start the subprocess if not running. Returns True if running; when
+        not, ``_down`` says why, or is None after a clean end."""
         if self._is_alive():
             return True
         if self._proc is not None:
-            try:
-                self._proc.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                pass
-            logger.warning(
-                "docker logs process died for group %s",
-                self._group.name,
-            )
-            self._proc = None
-            self._buffer = b""
+            self._down = self._reap()
         now = time.monotonic()
         if now - self._last_respawn_attempt < self._RESPAWN_DELAY_SECONDS:
             return False
         self._last_respawn_attempt = now
-        return self._spawn()
+        self._down = self._spawn()
+        return self._down is None
 
-    def _spawn(self) -> bool:
-        """Spawn ``docker logs --follow --timestamps --since <last_ts>``.
+    def _spawn(self) -> ReadFailureReason | None:
+        """Spawn ``docker logs --follow --timestamps --since <last_ts>``; why not, or None.
 
         Every spawn is a rewind point: the stream restarts at the checkpoint, so
         the ranges issued before it are dropped and their late ACKs refused.
@@ -368,17 +407,18 @@ class StreamingDockerTailer:
             from_ts,
             self._group.container_name,
         ]
-        if not self._open(cmd):
-            return False
+        failed = self._open(cmd)
+        if failed is not None:
+            return failed
         logger.info(
             "Spawned docker logs --follow for group %s (since %s)",
             self._group.name,
             from_ts,
         )
-        return True
+        return None
 
-    def _open(self, cmd: list[str]) -> bool:
-        """Start ``cmd`` on a non-blocking stdout pipe; False, logged, on failure."""
+    def _open(self, cmd: list[str]) -> ReadFailureReason | None:
+        """Start ``cmd`` on a non-blocking stdout pipe; the reason, logged, on failure."""
         try:
             self._proc = subprocess.Popen(
                 cmd,
@@ -394,7 +434,7 @@ class StreamingDockerTailer:
                 self._group.docker_binary,
             )
             self._proc = None
-            return False
+            return ReadFailureReason.TOOL_MISSING
         except OSError as exc:
             logger.warning(
                 "Failed to spawn docker logs for group %s: %s",
@@ -402,7 +442,7 @@ class StreamingDockerTailer:
                 exc,
             )
             self._proc = None
-            return False
+            return ReadFailureReason.READ_ERROR
 
         assert self._proc.stdout is not None
         fd = self._proc.stdout.fileno()
@@ -417,9 +457,10 @@ class StreamingDockerTailer:
             )
             self._terminate()
             self._proc = None
-            return False
+            return ReadFailureReason.READ_ERROR
         self._buffer = b""
-        return True
+        self._ended = False
+        return None
 
     def _drain_lines(self, max_lines: int) -> list[str]:
         """Non-blocking drain from the pipe; splits on newlines."""
@@ -461,7 +502,10 @@ class StreamingDockerTailer:
             return b""
         except OSError:
             return None
-        return chunk or None
+        if not chunk:
+            self._ended = True
+            return None
+        return chunk
 
     def _is_alive(self) -> bool:
         return self._proc is not None and self._proc.poll() is None

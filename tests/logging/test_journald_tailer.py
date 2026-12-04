@@ -15,10 +15,14 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import pytest
+
 from stormpulse.config import LogGroupConfig
+from stormpulse.logging.outcome import ReadFailed
 from stormpulse.logging.positions import LogPositionStore
 from stormpulse.logging.receipt import Receipt
 from stormpulse.logging.tailer import JournaldTailer
+from stormpulse.protocol.reasons import ReadFailureReason
 
 
 def _make_group(name: str = "guard", unit: str = "example.service") -> LogGroupConfig:
@@ -75,8 +79,10 @@ class _FakeProc:
         return self.returncode
 
     def kill(self) -> None:
+        """A no-op on an exited process, as SIGKILL to a reaped child is."""
         self.killed = True
-        self.returncode = -9
+        if self.returncode is None:
+            self.returncode = -9
 
     def wait(self, timeout: float | None = None) -> int:
         if self.returncode is None:
@@ -221,19 +227,21 @@ def test_unparseable_records_do_not_advance_the_cursor(tmp_path: Path) -> None:
     assert to_cursor == from_cursor == "s=1;i=9", "re-reading beats losing the window"
 
 
-def test_a_missing_journalctl_is_an_empty_batch_not_a_crash(tmp_path: Path) -> None:
+def test_a_missing_journalctl_says_the_tool_is_missing(tmp_path: Path) -> None:
     store = LogPositionStore(tmp_path / "pos.db")
     store.set_cursor("guard", "example.service", "s=1;i=9")
     tailer = JournaldTailer(_make_group(), store)
 
-    with patch(
-        "stormpulse.logging.tailer.subprocess.Popen", side_effect=FileNotFoundError
+    with (
+        patch(
+            "stormpulse.logging.tailer.subprocess.Popen", side_effect=FileNotFoundError
+        ),
+        pytest.raises(ReadFailed) as failed,
     ):
-        lines, receipt = tailer.read_new_lines(10)
-        from_cursor, to_cursor = receipt.from_position, receipt.to_position
+        tailer.read_new_lines(10)
 
-    assert lines == []
-    assert from_cursor == to_cursor == "s=1;i=9"
+    assert failed.value.reason is ReadFailureReason.TOOL_MISSING
+    assert store.get_cursor("guard") == "s=1;i=9"
 
 
 def test_a_timeout_keeps_what_was_read_and_kills_journalctl(tmp_path: Path) -> None:
@@ -256,17 +264,50 @@ def test_a_timeout_keeps_what_was_read_and_kills_journalctl(tmp_path: Path) -> N
     assert to_cursor == "s=1;i=10"
 
 
-def test_a_nonzero_exit_is_an_empty_batch_not_a_crash(tmp_path: Path) -> None:
+def test_a_nonzero_exit_says_the_tool_failed_and_carries_no_stderr(
+    tmp_path: Path,
+) -> None:
     store = LogPositionStore(tmp_path / "pos.db")
     store.set_cursor("guard", "example.service", "s=1;i=9")
     tailer = JournaldTailer(_make_group(), store)
 
-    with _popen(stderr="No such unit", rc=1):
-        lines, receipt = tailer.read_new_lines(10)
-        to_cursor = receipt.to_position
+    with _popen(stderr="No such unit", rc=1), pytest.raises(ReadFailed) as failed:
+        tailer.read_new_lines(10)
 
-    assert lines == []
-    assert to_cursor == "s=1;i=9"
+    assert failed.value.reason is ReadFailureReason.TOOL_FAILED
+    assert "unit" not in str(failed.value)
+    assert store.get_cursor("guard") == "s=1;i=9"
+
+
+def test_a_timeout_with_nothing_read_says_the_read_timed_out(tmp_path: Path) -> None:
+    store = LogPositionStore(tmp_path / "pos.db")
+    store.set_cursor("guard", "example.service", "s=1;i=9")
+    tailer = JournaldTailer(_make_group(), store)
+
+    stalled = [_record("s=1;i=10", "too late")]
+    with (
+        patch("stormpulse.logging.tailer._JOURNALCTL_TIMEOUT_SECONDS", 0.02),
+        _popen(stalled, delay=0.2),
+        pytest.raises(ReadFailed) as failed,
+    ):
+        tailer.read_new_lines(10)
+
+    assert failed.value.reason is ReadFailureReason.READ_TIMED_OUT
+    assert store.get_cursor("guard") == "s=1;i=9"
+
+
+def test_a_seed_that_cannot_run_says_so_and_stays_unseeded(tmp_path: Path) -> None:
+    store = LogPositionStore(tmp_path / "pos.db")
+    tailer = JournaldTailer(_make_group(), store)
+
+    with (
+        _popen(stderr="Failed to open journal", rc=1),
+        pytest.raises(ReadFailed) as failed,
+    ):
+        tailer.read_new_lines(10)
+
+    assert failed.value.reason is ReadFailureReason.TOOL_FAILED
+    assert store.get_cursor("guard") is None
 
 
 def test_the_unit_is_passed_to_journalctl(tmp_path: Path) -> None:

@@ -8,10 +8,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from stormpulse.config import LogGroupConfig
-from stormpulse.logging.docker_tailer import DockerTailer, StreamingDockerTailer
+from stormpulse.logging.outcome import Empty, Failed, ReadFailed
 from stormpulse.logging.parsers import PARSERS, Declined, Parsed
+from stormpulse.logging.reader import LogReader
 from stormpulse.logging.receipt import Receipt
-from stormpulse.logging.tailer import JournaldTailer, LogTailer
 
 logger = logging.getLogger(__name__)
 
@@ -22,8 +22,6 @@ BucketIdResolver = Callable[[str, str], str]
 # Only this parser's lines carry the key_id the resolver needs beside the
 # bucket name; other parsers leave bucket_id off the wire entirely.
 _BUCKET_ID_PARSER = "garage_s3"
-
-AnyTailer = LogTailer | DockerTailer | StreamingDockerTailer | JournaldTailer
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +52,7 @@ class LogShipper:
     def __init__(
         self,
         group: LogGroupConfig,
-        tailer: AnyTailer,
+        tailer: LogReader,
     ) -> None:
         self._group = group
         self._tailer = tailer
@@ -72,7 +70,7 @@ class LogShipper:
         return self._group.parser
 
     @property
-    def tailer(self) -> AnyTailer:
+    def tailer(self) -> LogReader:
         return self._tailer
 
     @property
@@ -84,27 +82,32 @@ class LogShipper:
         bucket_id_resolver: BucketIdResolver | None = None,
         *,
         pending: Collection[Receipt] | None = None,
-    ) -> Batch | None:
+    ) -> Batch | Empty | Failed:
         """Read, filter and parse new lines from a worker thread.
 
-        Return None when no lines match, or an empty batch with its declined
-        and dropped counts when no matching line ships. The current-state resolver maps
-        (key_id, bucket name) to bucket_id for garage_s3; unresolved IDs are empty.
-        ``pending``: receipts awaiting ACK; the tailer gates.
-        """
-        raw_lines, receipt = self._tailer.read_new_lines(
-            self._group.max_lines_per_batch, pending
-        )
+        ``Failed`` when the read could not run; ``Empty`` when no line matches;
+        else a batch (empty with counts when nothing matching ships). The resolver
+        maps (key_id, bucket name) to bucket_id for garage_s3; ``pending``:
+        receipts awaiting ACK, which the tailer gates."""
+        try:
+            raw_lines, receipt = self._tailer.read_new_lines(
+                self._group.max_lines_per_batch, pending
+            )
+        except ReadFailed as failure:
+            return Failed(failure.reason)
+        # journald before its seed reads at no position: "" (tailer ``_receipt``).
+        at = receipt.to_position if receipt.to_position != "" else None
         if not raw_lines:
-            return None
+            return Empty(at=at)
+        more = len(raw_lines) >= self._group.max_lines_per_batch
         filter_substr = self._group.filter_contains
         matched = [line for line in raw_lines if filter_substr in line]
         # Nothing matched the filter - not our business, nothing to ship.
+        # ``more`` only once the range is consumed: a refused one would re-read as-is.
         if not matched:
-            self._skip_filtered(receipt, pending)
-            return None
+            consumed = self._skip_filtered(receipt, pending)
+            return Empty(more=more and consumed, at=at)
         parsed, declined, dropped = self._parse(matched, bucket_id_resolver)
-        more = len(raw_lines) >= self._group.max_lines_per_batch
         return Batch(parsed, dropped, receipt, more=more, declined=declined)
 
     def _parse(
@@ -133,14 +136,16 @@ class LogShipper:
 
     def _skip_filtered(
         self, receipt: Receipt, pending: Collection[Receipt] | None
-    ) -> None:
-        """Checkpoint a wholly filtered read locally; no wire, no empty batch."""
-        if self._tailer.skip_filtered(receipt, pending):
-            logger.debug(
-                "Filtered range consumed for group %s to %s",
-                self._group.name,
-                receipt.to_position,
-            )
+    ) -> bool:
+        """Checkpoint a wholly filtered read locally; no wire. True when it moved."""
+        if not self._tailer.skip_filtered(receipt, pending):
+            return False
+        logger.debug(
+            "Filtered range consumed for group %s to %s",
+            self._group.name,
+            receipt.to_position,
+        )
+        return True
 
     def confirm(self, receipt: Receipt) -> bool:
         """Hand an ACKed receipt to this group's own tailer; False when it refuses."""

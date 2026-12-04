@@ -19,6 +19,21 @@ logger = logging.getLogger(__name__)
 
 _BATCH_ID = "batch_id"
 
+# An ACK naming no pending batch (late past the prune, or never sent): a count
+# only, first then hourly, so a stalled control plane is not one event per batch.
+_UNKNOWN_LOG_ACK = "log_batch_ack_unknown"
+events.declare_event("logs", _UNKNOWN_LOG_ACK, {"count"})
+
+
+def say_unknown_log_acks(agent: Agent) -> None:
+    """Put the held unknown-ACK count on the wire once it is due (the events loop's flush)."""
+    _say(agent.unknown_log_acks.due())
+
+
+def _say(count: int) -> None:
+    if count:
+        events.emit(_UNKNOWN_LOG_ACK, source="logs", count=count)
+
 
 async def handle_events_batch_ack(
     _agent: Agent, _ws: ClientConnection, envelope: Envelope
@@ -63,9 +78,13 @@ async def handle_log_batch_ack(
     if not isinstance(batch_id, str):
         logger.warning("log.batch.ack missing batch_id")
         return
+    # A quiet batch read no range: nothing to confirm, so nothing to refuse.
+    if agent.pending_batches.pop_quiet(batch_id):
+        return
     receipt = agent.pending_batches.peek(batch_id)
     if receipt is None:
         logger.debug("log.batch.ack for unknown batch_id %s", batch_id)
+        _say(agent.unknown_log_acks.seen())
         return
     # Confirm, then pop: a read between the two would see the range lost and rewind.
     shipper = agent.shippers.get(receipt.group)

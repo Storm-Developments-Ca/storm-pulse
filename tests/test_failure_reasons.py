@@ -9,6 +9,7 @@ import ast
 from pathlib import Path
 
 from stormpulse.protocol import FailureReason
+from stormpulse.protocol.reasons import ReadFailureReason
 
 _PACKAGE = Path(__file__).resolve().parent.parent / "stormpulse"
 # A reason is written as the ``failure_reason=`` keyword of any call, or as the
@@ -91,3 +92,17 @@ def test_the_dispatch_refusals_are_members() -> None:
         "rclone_error",
     ):
         assert FailureReason(name) is getattr(FailureReason, name.upper())
+
+
+def test_a_log_read_failure_is_one_of_the_five_reasons_adr_015_states() -> None:
+    """``wire-contract.json`` carries field names, not these values, so the
+    ADR's list is pinned here; none may read as a command's reason."""
+    values = {r.value for r in ReadFailureReason}
+    assert values == {
+        "source_missing",
+        "tool_missing",
+        "tool_failed",
+        "read_timed_out",
+        "read_error",
+    }
+    assert not values & {r.value for r in FailureReason}
