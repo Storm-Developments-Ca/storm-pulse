@@ -628,7 +628,7 @@ async def test_a_wait_that_would_cross_the_wall_clock_gives_up_at_once(
     # 4 s of wall time left, 5 s owed: stalled with the timeout, no sleep.
     from stormpulse.garage.jobs import clear_bucket as mod
 
-    monkeypatch.setattr(mod, "_elapsed", lambda started_at: 1796.0)
+    monkeypatch.setattr(mod, "_elapsed", lambda started_at: mod._MAX_WALL_SECONDS - 4.0)
     client = _FakeS3Client(objects={"a": 1}, delete_timeout_above=0)
     rec = _WaitRecorder()
 
@@ -1199,13 +1199,13 @@ async def test_an_unreachable_upload_check_reports_unknown_not_zero() -> None:
 
 
 @pytest.mark.asyncio
-async def test_wall_clock_backstop_is_thirty_minutes() -> None:
-    # The number a bucket owner reads in the give-up message. Ten minutes was
-    # short for a bucket in the tens of thousands of objects; thirty is the
-    # deliberate window, and the give-up shape must survive the change.
+async def test_wall_clock_backstop_is_twelve_hours() -> None:
+    # The number a bucket owner reads in the give-up message. Thirty minutes was
+    # short once the server paces deletes: twelve hours lets a paced clear finish
+    # in one run, and the give-up shape must survive the change.
     from stormpulse.garage.jobs import clear_bucket as mod
 
-    assert mod._MAX_WALL_SECONDS == 1800
+    assert mod._MAX_WALL_SECONDS == 43200
 
 
 @pytest.mark.asyncio
@@ -1226,7 +1226,7 @@ async def test_wall_clock_gives_up_with_the_freed_count(
 
     assert outcome.success is False
     assert outcome.failure_reason == "clear_stalled"
-    assert "clear exceeded 1800s" in outcome.extras["error"]
+    assert "clear exceeded 43200s" in outcome.extras["error"]
     assert outcome.extras["deleted_count"] == 2
     assert outcome.extras["bytes_freed"] == 2
     assert len(client.delete_calls) == 1

@@ -49,9 +49,9 @@ _MAX_WAIT_SECONDS = 60.0  # Caps every wait, a server's Retry-After included.
 # a no-progress kill reported as ``clear_stalled`` with the window measured on a
 # real run rather than copied from _MAX_NO_PROGRESS_ROUNDS, and that window as a
 # parameter so a harness reaches the stalled outcome in seconds.
-_MAX_WALL_SECONDS = (
-    1800  # Hard backstop: a clear never runs longer than this (600 until 0.5.1).
-)
+# Hard backstop: a clear never runs longer than this. Twelve hours, so a clear the
+# server paces still finishes in one run (1800 through 0.9.0, 600 until 0.5.1).
+_MAX_WALL_SECONDS = 43200
 
 
 @dataclass(frozen=True, slots=True)

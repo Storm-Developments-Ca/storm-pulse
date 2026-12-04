@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `clear_stalled`, against about 90 s before, on purpose. Failure reasons,
   result fields and progress messages are unchanged.
 
+- **A bucket clear runs for up to twelve hours before giving up (was thirty
+  minutes).** A server that paces deletes can hold a large clear well past
+  thirty minutes, and the old backstop ended it part way. The give-up result
+  is unchanged in shape: `clear_stalled`, now reading `clear exceeded 43200s`.
+  The job still holds the caller's credential in memory for its duration, so
+  that window grows with it.
+
 - **A log batch counts declined lines apart from dropped ones.** `dropped` used
   to count every line a parser returned nothing for, so a quiet Garage node
   logged `lines=0 dropped=20` while healthy: the lines were its own read-only
