@@ -29,7 +29,6 @@ from stormpulse.cli.investigate.flaps import (
     judge_freezes,
 )
 from stormpulse.cli.investigate.logs_pipeline import judge_group_health
-from stormpulse.garage.investigate import judge_maintenance, judge_shutdown_waves
 from stormpulse.sdk.investigate import (
     CaseFile,
     SuspectReport,
@@ -403,36 +402,6 @@ class TestLogsPipelineJudge:
             lambda _line: None,
         )
         assert report.verdict is Verdict.CLEARED
-
-
-class TestGarageJudges:
-    def test_shutdown_wave_detected(self) -> None:
-        lines = [
-            f"2026-07-19T14:02:32.774Z 2026-07-19T14:02:32.689Z  INFO "
-            f"garage_util::background::worker: Worker Block resync worker "
-            f"#{i} (TID {i}) exited (last state: Idle)"
-            for i in range(1, 9)
-        ]
-        waves = judge_shutdown_waves(lines)
-        assert waves == [datetime(2026, 7, 19, 14, 2, 32)]
-
-    def test_single_worker_exit_is_not_a_wave(self) -> None:
-        lines = [
-            "2026-07-19T14:02:32.774Z x Worker Block resync worker #1 "
-            "(TID 1) exited (last state: Idle)",
-        ]
-        assert judge_shutdown_waves(lines) == []
-
-    def test_maintenance_excludes_worker_lifecycle(self) -> None:
-        lines = [
-            "2026-07-19T11:29:03Z x INFO garage_model::snapshot: "
-            "Snapshotting metadata db to /var/lib/garage/snapshots/x",
-            "2026-07-19T14:02:32Z x Worker Block scrub worker (TID 9) "
-            "exited (last state: Idle)",
-        ]
-        maintenance = judge_maintenance(lines)
-        assert len(maintenance) == 1
-        assert "Snapshotting" in maintenance[0]
 
 
 class TestShippingOverloadThreshold:

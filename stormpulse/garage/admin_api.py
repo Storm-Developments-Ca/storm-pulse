@@ -13,13 +13,15 @@ import math
 import time
 from collections import deque
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from stormpulse import events
 
 _TIMEOUT_SECONDS = 15.0
 _FULL_BUCKET_ID_LEN = 64
+# Why a ``fetch`` came back empty: a closed set, safe to show and to send.
+FetchFailure = Literal["timeout", "unreachable", "forbidden", "http_error"]
 
 
 # Meter all admin calls, including failures, for endpoint rates and p95 latency.
@@ -539,6 +541,34 @@ def _json_body(payload: Any) -> bytes:
     return json.dumps(payload).encode("utf-8")
 
 
+def fetch(
+    *,
+    admin_url: str,
+    token: str,
+    method: str,
+    path: str,
+    timeout: float,
+    body: bytes | None = None,
+) -> tuple[str | None, FetchFailure | None]:
+    """One request under *timeout*: ``(body, None)`` on 2xx, else ``(None, why)``.
+
+    The body is raw text (``/metrics`` is not JSON); the caller parses it."""
+    headers = {"Authorization": f"Bearer {token}"}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        headers["Content-Length"] = str(len(body))
+    status, resp, timed_out = _exchange(
+        admin_url, method, path, headers, body, timeout=timeout
+    )
+    if status is None:
+        return None, "timeout" if timed_out else "unreachable"
+    if status in (401, 403):
+        return None, "forbidden"
+    if not (200 <= status < 300):
+        return None, "http_error"
+    return resp, None
+
+
 def _get_json(
     admin_url: str,
     admin_token: str,
@@ -659,11 +689,25 @@ def _request(
 ) -> tuple[int | None, str]:
     """Issue one admin-API request. Returns ``(status, body)`` or ``(None, err)``
     when the endpoint can't be reached."""
+    status, text, _ = _exchange(admin_url, method, path, headers, body)
+    return status, text
+
+
+def _exchange(
+    admin_url: str,
+    method: str,
+    path: str,
+    headers: dict[str, str],
+    body: bytes | None = None,
+    *,
+    timeout: float = _TIMEOUT_SECONDS,
+) -> tuple[int | None, str, bool]:
+    """``_request``, under *timeout*, with whether an unreached endpoint timed out."""
     parsed = urlparse(admin_url)
     if parsed.scheme not in ("http", "https"):
-        return None, f"Invalid admin URL scheme: {parsed.scheme!r}"
+        return None, f"Invalid admin URL scheme: {parsed.scheme!r}", False
     if not parsed.hostname:
-        return None, f"Admin URL missing hostname: {admin_url!r}"
+        return None, f"Admin URL missing hostname: {admin_url!r}", False
 
     conn_class = (
         http.client.HTTPSConnection
@@ -674,8 +718,9 @@ def _request(
 
     # Time the full request/response, including failures, after URL validation.
     start = time.monotonic()
+    timed_out = False
     try:
-        conn = conn_class(parsed.hostname, port, timeout=_TIMEOUT_SECONDS)
+        conn = conn_class(parsed.hostname, port, timeout=timeout)
         conn.request(method, path, body=body, headers=headers)
         resp = conn.getresponse()
         status = resp.status
@@ -683,6 +728,7 @@ def _request(
         conn.close()
         result: tuple[int | None, str] = (status, resp_body)
     except (OSError, http.client.HTTPException) as exc:
+        timed_out = isinstance(exc, TimeoutError)
         result = (None, f"Could not reach Garage admin API at {admin_url}: {exc}")
     finally:
         now = time.monotonic()
@@ -700,4 +746,4 @@ def _request(
             **_event_target(endpoint, path),
         )
 
-    return result
+    return (*result, timed_out)

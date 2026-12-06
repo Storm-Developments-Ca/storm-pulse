@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import glob
-import os
 import re
 import sys
 import tomllib
 from pathlib import Path
 
+from stormpulse.garage.config import resolve_host_token_path
 from stormpulse.init import InitError, prompt
 from stormpulse.init.files import require_writable_config
 from stormpulse.init.prompts import prompt_confirm
@@ -138,27 +138,6 @@ admin_token_file = "{admin_token_file}"
 """
 
 
-def _resolve_host_token_path(garage_config_path: Path, token_file_raw: str) -> str:
-    """Find a *host-readable* path to the admin token.
-
-    garage.toml's ``admin_token_file`` is the path inside Garage's container
-    (bind-mounted), which the host agent usually cannot read. Try the raw value
-    first (host-native installs), then the rootless convention of a
-    ``secrets/`` dir alongside garage.toml on the host. Returns "" if neither is
-    a readable file, so init never emits a path that crash-loops the agent.
-    """
-    if not token_file_raw:
-        return ""
-    candidates = [
-        Path(token_file_raw),
-        garage_config_path.parent / "secrets" / Path(token_file_raw).name,
-    ]
-    for candidate in candidates:
-        if candidate.is_file() and os.access(candidate, os.R_OK):
-            return str(candidate)
-    return ""
-
-
 def discover_admin_api(garage_config_path: Path) -> tuple[str, str]:
     """Read garage.toml's ``[admin]`` block, return ``(admin_url, admin_token_file)``.
 
@@ -187,7 +166,7 @@ def discover_admin_api(garage_config_path: Path) -> tuple[str, str]:
     if host in ("", "0.0.0.0", "::", "*"):
         host = "127.0.0.1"
     admin_url = f"http://{host}:{port}"
-    host_token = _resolve_host_token_path(
+    host_token = resolve_host_token_path(
         garage_config_path,
         token_file if isinstance(token_file, str) else "",
     )

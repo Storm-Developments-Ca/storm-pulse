@@ -122,6 +122,12 @@ def test_shape_walks_every_dataclass_reachable_from_the_root() -> None:
         "GarageKeyRef",
         "GaragePeer",
         "GarageAdminMetric",
+        "GarageWrites",
+        "GarageWriteService",
+        "GarageNodeStats",
+        "GarageStorage",
+        "GarageDiskMember",
+        "GarageWritesFailure",
     }
 
 
@@ -132,6 +138,11 @@ def test_shape_records_nesting_by_class_name() -> None:
     assert classes["GarageBucket"]["keys"] == "GarageKeyRef"
     # A tuple of plain strings is a leaf, not a nesting.
     assert classes["GarageKeyRef"]["bucket_local_aliases"] is None
+    # The writes reading names its busy workers and each storage's ops and reads.
+    assert classes["GarageWrites"]["busy_worker_names"] is None
+    assert {"writes_per_second", "reads_per_second", "bytes_read_per_second"} <= set(
+        classes["GarageStorage"]
+    )
 
 
 def test_shape_field_names_match_what_asdict_actually_emits() -> None:
@@ -293,7 +304,7 @@ def test_sources_ride_inside_the_contract_digest_but_not_the_v1_digest() -> None
 # The digest deployed agents advertise and consumers compare. Pinned literally:
 # the commands section must never move it, and a deliberate move is a fleet event.
 _INTEGRATIONS_DIGEST = (
-    "sha256:bdd27d99784b1bbfd1f78d9a023b68ef36679f345c1ec533f7ae9c709aa4324b"
+    "sha256:f497cbf7cf7e39f85ee2dd55fda1839b43d8a3125f4404d7534569e0c08e2eee"
 )
 
 

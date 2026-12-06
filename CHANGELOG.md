@@ -41,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Garage sends a writes reading every five minutes, and the v1 digest moves.** `GarageState` gains one field, `writes`: the latest reading, with S3 write rates and latency, bytes written, block and metadata write latency, the Merkle, insert, GC and resync queue lengths, IO pressure, and the data and metadata storage by device or pool name. It names up to 8 of the workers Garage reports busy, and each storage carries its writes, reads and bytes read a second; `stormpulse garage writes --storage` prints those as a table. Rates are against the previous reading, over the real time between them. It is `null` until a reading succeeds. On ZFS the reading runs `zpool iostat` from `[garage] zpool_binary`, a new optional key that must be an absolute path and defaults to `/usr/sbin/zpool`. A sampler takes it on its own thread, so state collection and `garage_refresh` never wait for it. The agent sends numbers, never a verdict (CORE-016). A new `GarageState` field moves both the v1 `digest` and `contract_digest`: update the control plane first, then the agents.
+
 - **The agent reports a node's installed packages, and again whenever dpkg
   changes.** A new agent-sent message, `inventory.packages`, carries the node's
   release codename and every installed dpkg package folded to its source package

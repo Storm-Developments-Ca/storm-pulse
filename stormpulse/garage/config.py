@@ -9,13 +9,17 @@ Garage Integration (CORE-005 decision 5), it does not abort the agent.
 from __future__ import annotations
 
 import logging
+import os
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from stormpulse.config import ConfigError, optional_key, require_key
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_ZPOOL_BINARY = "/usr/sbin/zpool"
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,6 +39,8 @@ class GarageConfig:
     # Absolute path of a file where another process on this box names bucket
     # ids worth re-reading each push (``hint.py``). Empty: hints off.
     hint_file: str = ""
+    # Run for a writes reading when Garage's dirs sit on ZFS (CORE-016).
+    zpool_binary: str = DEFAULT_ZPOOL_BINARY
 
 
 def parse_garage_config(section: dict[str, Any]) -> GarageConfig:
@@ -54,6 +60,13 @@ def parse_garage_config(section: dict[str, Any]) -> GarageConfig:
     if not docker_binary.startswith("/"):
         raise ConfigError(
             f"'docker_binary' in [garage] must be an absolute path, got {docker_binary!r}"
+        )
+    zpool_binary = optional_key(
+        section, "zpool_binary", str, DEFAULT_ZPOOL_BINARY, "garage"
+    )
+    if not zpool_binary.startswith("/"):
+        raise ConfigError(
+            f"'zpool_binary' in [garage] must be an absolute path, got {zpool_binary!r}"
         )
     config_path = Path(require_key(section, "config_path", str, "garage"))
     # Legacy ``state_push_interval_seconds`` and ``detector_interval_seconds`` keys
@@ -95,6 +108,7 @@ def parse_garage_config(section: dict[str, Any]) -> GarageConfig:
         admin_url=admin_url,
         admin_token=admin_token,
         hint_file=_parse_hint_file(section.get("hint_file", "")),
+        zpool_binary=zpool_binary,
     )
 
 
@@ -109,3 +123,33 @@ def _parse_hint_file(value: object) -> str:
         value,
     )
     return ""
+
+
+def resolve_host_token_path(garage_config_path: Path, token_file_raw: str) -> str:
+    """A *host-readable* path to a token file garage.toml names, or "".
+
+    ``*_token_file`` is a path inside Garage's container, which the host agent
+    usually cannot read: try it raw (host-native installs), then a ``secrets/`` dir
+    beside garage.toml (rootless). "" keeps init from writing a crash-looping path.
+    """
+    if not token_file_raw:
+        return ""
+    candidates = [
+        Path(token_file_raw),
+        garage_config_path.parent / "secrets" / Path(token_file_raw).name,
+    ]
+    for candidate in candidates:
+        if candidate.is_file() and os.access(candidate, os.R_OK):
+            return str(candidate)
+    return ""
+
+
+def read_garage_toml(path: Path) -> dict[str, Any] | Literal["unreadable", "bad_body"]:
+    """garage.toml parsed, or the closed word for why not. Never raises."""
+    try:
+        with open(path, "rb") as f:
+            return tomllib.load(f)
+    except OSError:
+        return "unreadable"
+    except tomllib.TOMLDecodeError:
+        return "bad_body"
