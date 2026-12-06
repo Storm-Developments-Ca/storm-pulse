@@ -17,6 +17,7 @@ from typing import Any
 from stormpulse import events
 from stormpulse.garage import admin_api
 from stormpulse.garage.config import GarageConfig
+from stormpulse.garage.writes_blocks import GarageWrites
 from stormpulse.integrations import Freshness
 
 logger = logging.getLogger(__name__)
@@ -127,6 +128,8 @@ class GarageState:
     # Empty by default so test/fixture states and targeted merges (which carry
     # the last periodic value, see ``with_items``) stay valid.
     admin_metrics: tuple[GarageAdminMetric, ...] = ()
+    # The latest five-minute writes reading, None until one succeeds (CORE-016).
+    writes: GarageWrites | None = None
     # What this read says about itself (CORE-011 d5). Off the blob: the push
     # envelope carries it, so ``to_dict`` and the declared shape skip it.
     read: Freshness = field(default=Freshness(), metadata={"wire": False})

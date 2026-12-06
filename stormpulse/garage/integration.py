@@ -11,10 +11,12 @@ from stormpulse.garage import state_reader
 from stormpulse.garage.bucket_resolver import BucketIdResolver
 from stormpulse.garage.commands import build_garage_specs
 from stormpulse.garage.config import GarageConfig, parse_garage_config
+from stormpulse.garage.investigate import TITLE as HEALTH_TITLE
 from stormpulse.garage.investigate import run_health
 from stormpulse.garage.preconditions import run_preconditions
 from stormpulse.garage.state import GarageBucket, GarageState
 from stormpulse.garage.wire_shape import garage_wire_shape
+from stormpulse.garage.writes_sampler import WritesSampler
 from stormpulse.integrations import (
     Integration,
     InvestigationSpec,
@@ -33,10 +35,10 @@ def _preconditions(config: GarageConfig) -> str | None:
     return run_preconditions(config)
 
 
-# One stateful reader per process: the periodic loop, on-demand refresh and the
-# post-mutation hook share it, so its cadences and cache persist across
-# reconnects. Discovery uses the full ``collect_garage_state`` (see ``_discover``).
-_state_reader = state_reader.GarageStateReader()
+# One stateful reader per process (loop, refresh, post-mutation hook), so its cadences
+# and cache persist across reconnects; discovery uses ``collect_garage_state``.
+# Its writes sampler reads every five minutes on a thread of its own (CORE-016).
+_state_reader = state_reader.GarageStateReader(writes=WritesSampler().poll)
 
 
 def _collect_state(config: GarageConfig) -> GarageState | None:
@@ -96,7 +98,7 @@ GARAGE_INTEGRATION = Integration(
     investigations=(
         InvestigationSpec(
             name="health",
-            title="garage daemon restarts and maintenance load",
+            title=HEALTH_TITLE,
             run=run_health,
         ),
     ),

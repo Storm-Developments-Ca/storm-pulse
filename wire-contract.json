@@ -2073,8 +2073,8 @@
       "result": null
     }
   },
-  "contract_digest": "sha256:67585b45730307b1db77ba68152cc7df90d79dc09f05e30ffc9c9e859dfb3d02",
-  "digest": "sha256:bdd27d99784b1bbfd1f78d9a023b68ef36679f345c1ec533f7ae9c709aa4324b",
+  "contract_digest": "sha256:bde161e7d83ea36909b64db28c9f64ddcb144ed54f4123bc3956845eebc2fbe7",
+  "digest": "sha256:f497cbf7cf7e39f85ee2dd55fda1839b43d8a3125f4404d7534569e0c08e2eee",
   "digest_covers": "integrations",
   "integration_events": {
     "segment": {
@@ -2128,11 +2128,24 @@
           "website_error_document": null,
           "website_index_document": null
         },
+        "GarageDiskMember": {
+          "busy_percent": null,
+          "name": null,
+          "write_mean_ms": null
+        },
         "GarageKeyRef": {
           "bucket_local_aliases": null,
           "key_id": null,
           "key_name": null,
           "permissions": null
+        },
+        "GarageNodeStats": {
+          "gc_queue": null,
+          "insert_queue": null,
+          "items": null,
+          "merkle_queue": null,
+          "resync_errors": null,
+          "resync_queue": null
         },
         "GaragePeer": {
           "address": null,
@@ -2157,7 +2170,51 @@
           "object_count": null,
           "peers": "GaragePeer",
           "version": null,
+          "writes": "GarageWrites",
           "zone": null
+        },
+        "GarageStorage": {
+          "busy_percent": null,
+          "bytes_read_per_second": null,
+          "bytes_written_per_second": null,
+          "kind": null,
+          "name": null,
+          "reads_per_second": null,
+          "worst_member": "GarageDiskMember",
+          "write_high_ms": null,
+          "write_mean_ms": null,
+          "writes_per_second": null
+        },
+        "GarageWriteService": {
+          "block_write_high_ms": null,
+          "block_write_mean_ms": null,
+          "bytes_written_per_second": null,
+          "elapsed_seconds": null,
+          "metadata_write_high_ms": null,
+          "metadata_write_mean_ms": null,
+          "s3_write_errors_per_minute": null,
+          "s3_write_high_ms": null,
+          "s3_write_mean_ms": null,
+          "s3_writes_per_minute": null
+        },
+        "GarageWrites": {
+          "busy_worker_names": null,
+          "busy_workers": null,
+          "data": "GarageStorage",
+          "failed": "GarageWritesFailure",
+          "io_full_avg10": null,
+          "io_full_avg60": null,
+          "merkle_disabled": null,
+          "merkle_state": null,
+          "metadata": "GarageStorage",
+          "service": "GarageWriteService",
+          "stats": "GarageNodeStats",
+          "taken_at": null,
+          "took_ms": null
+        },
+        "GarageWritesFailure": {
+          "part": null,
+          "reason": null
         }
       },
       "root": "GarageState"

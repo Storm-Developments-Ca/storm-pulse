@@ -122,6 +122,24 @@ config_path = "/opt/garage/garage.toml"
         with pytest.raises(ConfigError, match="absolute path"):
             parse_garage_config(_garage_section(path))
 
+    def test_zpool_binary_defaults_and_must_be_absolute(self, tmp_path: Path) -> None:
+        # Mutation: no absolute check: killed (a bare "zpool" is run off $PATH).
+        base = """\
+[garage]
+enabled = true
+container_name = "garaged"
+garage_binary = "/garage"
+docker_binary = "/usr/bin/docker"
+config_path = "/opt/garage/garage.toml"
+"""
+        got = parse_garage_config(_garage_section(_write_toml(tmp_path, base)))
+        assert got.zpool_binary == "/usr/sbin/zpool"
+        set_ = _write_toml(tmp_path, base + 'zpool_binary = "/sbin/zpool"\n')
+        assert parse_garage_config(_garage_section(set_)).zpool_binary == "/sbin/zpool"
+        bare = _write_toml(tmp_path, base + 'zpool_binary = "zpool"\n')
+        with pytest.raises(ConfigError, match="'zpool_binary'.*absolute path"):
+            parse_garage_config(_garage_section(bare))
+
     def test_legacy_state_push_interval_ignored(self, tmp_path: Path) -> None:
         # A deployed TOML may still carry the removed state_push_interval_seconds
         # (any value); it must be ignored, never rejected, so updates restart clean.

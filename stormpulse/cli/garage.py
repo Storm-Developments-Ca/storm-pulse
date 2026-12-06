@@ -30,6 +30,42 @@ def cmd_garage_init(args: argparse.Namespace) -> None:
         sys.exit(1)
 
 
+def cmd_garage_writes(args: argparse.Namespace) -> None:
+    import shutil
+
+    from stormpulse.config import ConfigError, load_config
+    from stormpulse.garage.config import parse_garage_config
+    from stormpulse.garage.writes_table import watch
+
+    try:
+        raw = load_config(Path(args.config)).integrations.get("garage")
+        config = parse_garage_config(raw) if raw is not None else None
+    except ConfigError as exc:
+        logger.error("config invalid: %s", exc)
+        sys.exit(1)
+    if config is None:
+        logger.error("no [garage] section in %s", args.config)
+        sys.exit(1)
+    width = shutil.get_terminal_size(fallback=(120, 24)).columns
+    try:
+        watch(
+            config,
+            every=args.loop,
+            out=sys.stdout,
+            width=width,
+            storage=args.storage,
+        )
+    except KeyboardInterrupt:
+        pass
+
+
+def _seconds(raw: str) -> float:
+    value = float(raw)
+    if value <= 0:
+        raise argparse.ArgumentTypeError("must be more than 0 seconds")
+    return value
+
+
 def add_garage_subparser(subparsers: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
     """Add the ``garage`` subcommand group with nested subcommands."""
     garage_parser = subparsers.add_parser(
@@ -62,6 +98,34 @@ def add_garage_subparser(subparsers: argparse._SubParsersAction) -> None:  # typ
         help="overwrite existing [garage] section",
     )
     init_parser.set_defaults(func=cmd_garage_init)
+
+    # --- garage writes ---
+    from stormpulse.garage.writes_table import LEGEND
+
+    writes_parser = garage_sub.add_parser(
+        "writes",
+        help="print writes readings: S3 write service, disks, queues",
+        epilog=LEGEND,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    writes_parser.add_argument(
+        "--config",
+        default=_DEFAULT_CONFIG,
+        help=f"path to stormpulse.toml (default: {_DEFAULT_CONFIG})",
+    )
+    writes_parser.add_argument(
+        "--loop",
+        type=_seconds,
+        default=None,
+        metavar="N",
+        help="print a reading every N seconds until interrupted",
+    )
+    writes_parser.add_argument(
+        "--storage",
+        action="store_true",
+        help="print per-storage IO (writes, reads, MB/s, latency) instead of the queues",
+    )
+    writes_parser.set_defaults(func=cmd_garage_writes)
 
     # --- garage investigate ---
     from stormpulse.cli.investigate import (

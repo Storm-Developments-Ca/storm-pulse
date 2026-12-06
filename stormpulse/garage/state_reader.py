@@ -19,6 +19,7 @@ from stormpulse.garage import state
 from stormpulse.garage.config import GarageConfig
 from stormpulse.garage.hint import HintRead, Refusal, read_hint
 from stormpulse.garage.state import GarageBucket, GarageState, Topology
+from stormpulse.garage.writes_blocks import GarageWrites
 from stormpulse.integrations import Freshness
 
 logger = logging.getLogger(__name__)
@@ -76,7 +77,15 @@ class GarageStateReader:
     SWEEP_SECONDS = 60.0
     REREAD_SECONDS = 300.0
 
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        clock: Callable[[], float] = time.monotonic,
+        *,
+        writes: Callable[[GarageConfig], GarageWrites | None] | None = None,
+    ) -> None:
+        # The writes sampler's poll, its reading carried on every producing call.
+        # Returns at once and is never called under ``_collect_lock``.
+        self._writes = writes
         self._topology: Topology | None = None
         # Last sweep's buckets by id, upserted by every targeted read since.
         # Not runtime state: the agent's one merge primitive stays the only
@@ -110,11 +119,14 @@ class GarageStateReader:
         re-read returns None; only a producing call advances a cadence."""
         if not state.admin_configured(config):
             return None
+        writes = self._writes(config) if self._writes else None
         with self._collect_lock:
             result = self._collect(config, fresh=fresh)
             if result is not None:
                 self._ticks += 1
+        if result is None or writes is None:
             return result
+        return replace(result, writes=writes)
 
     def _collect(self, config: GarageConfig, *, fresh: bool) -> GarageState | None:
         self._take_hint(config)

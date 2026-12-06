@@ -8,7 +8,7 @@
 ![81 runtime files](https://img.shields.io/badge/runtime_files-81-blue.svg)
 ![50 CLI and setup files](https://img.shields.io/badge/CLI_and_setup_files-50-blue.svg)
 ![4 integrations](https://img.shields.io/badge/integrations-4-blue.svg)
-![69 integration files](https://img.shields.io/badge/integration_files-69-blue.svg)
+![78 integration files](https://img.shields.io/badge/integration_files-78-blue.svg)
 ![22 fitness functions](https://img.shields.io/badge/fitness_functions-22-blue.svg)
 ![3 dependencies](https://img.shields.io/badge/dependencies-3-blue.svg)
 

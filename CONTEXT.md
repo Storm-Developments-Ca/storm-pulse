@@ -201,6 +201,10 @@ there or did not answer. Said as an event with a reason from a closed list,
 never as a batch.
 _Avoid_: empty read (an empty read ran)
 
+**Writes reading**:
+One look at how a Garage node serves writes: S3 write rates and latency first, then queue levels, IO pressure and the data and metadata disks by device or pool name. It names the workers Garage reports busy (Garage's own titles, at most 8) and carries each storage's writes, reads and bytes a second. Rates are over the real time since the previous reading. The agent sends the latest every five minutes as `GarageState.writes` and never judges it; `health` judges two taken 10 seconds apart (CORE-016).
+_Avoid_: health check (that is the Investigation)
+
 ## Privacy by design
 
 Pulse is built so the agent has almost nothing to hold and therefore
