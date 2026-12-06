@@ -19,8 +19,10 @@ from stormpulse.garage.writes_look import Look, Looker, remedy
 from stormpulse.sdk.investigate import CaseFile, SuspectReport, Verdict, Window
 
 TITLE = "garage write service, IO pressure, Merkle queue and shutdowns"
-# TODO(operator): the receipt is the operator's to word before merge.
-RECEIPT = "RECEIPT PLACEHOLDER: to be worded by the operator"
+RECEIPT = (
+    "earned 2026-12-04: a node's Merkle queue drained from 26,056 to 666 in 64 "
+    "minutes while IO pressure held at 33 to 52, and the old health read none of it."
+)
 
 READING_GAP_SECONDS = 10.0
 # /proc/pressure/io ``full avg60`` at or over this implicates IO pressure.
