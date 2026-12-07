@@ -31,7 +31,9 @@ _CONFIG = GarageConfig(
 _PATHS = StoragePaths(Path("/srv/data"), Path("/srv/meta"))
 
 
-def _counters(monotonic: float, s3: int, bytes_written: int) -> Counters:
+def _counters(
+    monotonic: float, s3: int, bytes_written: int, deletes: int = 0
+) -> Counters:
     """*s3* write requests so far: the first 1000 at 50 ms each, the rest at 12 ms."""
     extra = s3 - 1000
     return Counters(
@@ -43,6 +45,7 @@ def _counters(monotonic: float, s3: int, bytes_written: int) -> Counters:
         bytes_written=bytes_written,
         block_write=Histogram(0, 0.0, ()),
         metadata_put=Histogram(500 + extra, 1.0 + extra * 0.003, ()),
+        s3_deletes=deletes,
     )
 
 
@@ -51,10 +54,12 @@ def _garage(
     counters: Counters | None,
     merkle: int = 26_056,
     disabled: bool | None = False,
+    gc: int = 940,
+    resync: int = 1200,
 ) -> WritesReading:
     return WritesReading(
         taken_at=f"2026-12-05T{clock}Z",
-        stats=GarageNodeStats(7000, merkle, 3, 940, 1200, 0),
+        stats=GarageNodeStats(7000, merkle, 3, gc, resync, 0),
         busy_workers=2,
         counters=counters,
         merkle_disabled=disabled,
@@ -97,6 +102,7 @@ def _run(
     every: float | None = None,
     width: int = 120,
     storage: bool = False,
+    deletes: bool = False,
 ) -> list[str]:
     """``watch`` over canned readings; the loop stops when they run out."""
     queue = list(readings)
@@ -124,6 +130,7 @@ def _run(
                 take_garage=take_garage, take_host=take_host, find=lambda _c: _PATHS
             ),
             storage=storage,
+            deletes=deletes,
         )
     return out.getvalue().splitlines()
 
@@ -399,7 +406,7 @@ def test_seconds_long_writes_full_pressure_and_millions_queued_still_fit() -> No
     quiet = Histogram(0, 0.0, ())
 
     def counters(at: float, h: Histogram) -> Counters:
-        return Counters(at, h, 0, 0, quiet, quiet)
+        return Counters(at, h, 0, 0, quiet, quiet, 0)
 
     def full(at: float) -> HostReading:
         return HostReading(at, 100.0, 100.0, None, None)
@@ -624,3 +631,131 @@ def test_storage_parses_and_the_command_hands_it_to_the_table(
         args = parser.parse_args(["garage", "writes", *argv])
         args.func(args)
     assert seen == [(True, 10.0), (False, None)]
+
+
+_DELETES_HEADER = (
+    "time     del/m   gc/m gc/del   rs/m  MB/s  mdms io10 io60   insq     gc  rsync wrk"
+)
+
+
+def _deleting(width: int = 120) -> list[str]:
+    """Five deletes in a 10 s gap; GC todo up 93, resync down 1,024."""
+    return _run(
+        [
+            (
+                _garage("18:20:00", _counters(100.0, 1000, 0, deletes=40)),
+                _host(100.0, None),
+            ),
+            (
+                _garage(
+                    "18:20:10",
+                    _counters(110.0, 1000, 0, deletes=45),
+                    gc=1033,
+                    resync=176,
+                ),
+                _host(110.0, None),
+            ),
+        ],
+        width=width,
+        deletes=True,
+    )
+
+
+def test_the_deletes_view_prints_the_rate_and_the_queue_growth_per_delete() -> None:
+    # Mutation: Table ignores deletes=True: the queue header prints.
+    # Mutation: delete_load drops the ``* 60``: del/m reads 0.5.
+    # Mutation: gc_per_delete divides the other way: gc/del reads 0.1.
+    lines = _deleting()
+    assert lines[0] == _DELETES_HEADER
+    cells = _cells(lines)
+    assert (cells["time"], cells["del/m"]) == ("18:20:10", "30")
+    assert (cells["gc/m"], cells["gc/del"], cells["rs/m"]) == ("+558", "19", "-6144")
+    assert (cells["gc"], cells["rsync"]) == ("1033", "176")
+
+
+def test_the_deletes_view_dashes_a_ratio_with_no_deletes_and_a_rate_with_no_counters() -> (
+    None
+):
+    # Mutation: gc_per_delete drops its ``d > 0`` guard: ZeroDivisionError.
+    # Mutation: delete_load reads a missing counter as 0: del/m prints 0.0.
+    quiet = _run(
+        [
+            (_garage("18:20:00", _counters(100.0, 1000, 0)), _host(100.0, None)),
+            (
+                _garage("18:20:10", _counters(110.0, 1000, 0), gc=1033),
+                _host(110.0, None),
+            ),
+        ],
+        deletes=True,
+    )
+    assert (_cells(quiet)["del/m"], _cells(quiet)["gc/del"]) == ("0.0", "-")
+    unread = _run(
+        [
+            (_garage("18:20:00", None), _host(100.0, None)),
+            (_garage("18:20:10", None, gc=1033), _host(110.0, None)),
+        ],
+        deletes=True,
+    )
+    assert (_cells(unread)["del/m"], _cells(unread)["gc/m"]) == ("-", "+558")
+
+
+def test_a_delete_counter_that_went_back_is_a_dash_not_a_negative_rate() -> None:
+    # Mutation: drop ``b.s3_deletes >= a.s3_deletes``: del/m prints -240.
+    lines = _run(
+        [
+            (
+                _garage("18:20:00", _counters(100.0, 1000, 0, deletes=40)),
+                _host(100.0, None),
+            ),
+            (
+                _garage("18:20:10", _counters(110.0, 1000, 0, deletes=0)),
+                _host(110.0, None),
+            ),
+        ],
+        deletes=True,
+    )
+    assert _cells(lines)["del/m"] == "-"
+
+
+def test_the_deletes_view_drops_the_worker_count_first_at_80_columns() -> None:
+    # Mutation: Table fits the deletes view by the queue view's drop order: gc leaves.
+    header = _deleting(width=80)[0].split()
+    assert "wrk" not in header
+    assert header[:5] == ["time", "del/m", "gc/m", "gc/del", "rs/m"]
+    assert "gc" in header and "rsync" in header
+
+
+def test_deletes_parses_and_cannot_be_asked_with_storage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Mutation: cmd_garage_writes does not pass deletes to watch: False both times.
+    # Mutation: the two flags not in one exclusive group: no SystemExit.
+    import argparse
+    from types import SimpleNamespace
+
+    import stormpulse.config
+    import stormpulse.garage.config
+    from stormpulse.cli.garage import add_garage_subparser
+
+    parser = argparse.ArgumentParser()
+    add_garage_subparser(parser.add_subparsers())
+    seen: list[tuple[bool, bool]] = []
+    monkeypatch.setattr(
+        stormpulse.config,
+        "load_config",
+        lambda _p: SimpleNamespace(integrations={"garage": {}}),
+    )
+    monkeypatch.setattr(
+        stormpulse.garage.config, "parse_garage_config", lambda _raw: _CONFIG
+    )
+    monkeypatch.setattr(
+        writes_table,
+        "watch",
+        lambda _config, *, storage, deletes, **_kw: seen.append((storage, deletes)),
+    )
+    for argv in (["--deletes"], []):
+        args = parser.parse_args(["garage", "writes", *argv])
+        args.func(args)
+    assert seen == [(False, True), (False, False)]
+    with pytest.raises(SystemExit):
+        parser.parse_args(["garage", "writes", "--storage", "--deletes"])

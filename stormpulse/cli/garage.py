@@ -54,6 +54,7 @@ def cmd_garage_writes(args: argparse.Namespace) -> None:
             out=sys.stdout,
             width=width,
             storage=args.storage,
+            deletes=args.deletes,
         )
     except KeyboardInterrupt:
         pass
@@ -120,10 +121,16 @@ def add_garage_subparser(subparsers: argparse._SubParsersAction) -> None:  # typ
         metavar="N",
         help="print a reading every N seconds until interrupted",
     )
-    writes_parser.add_argument(
+    view = writes_parser.add_mutually_exclusive_group()
+    view.add_argument(
         "--storage",
         action="store_true",
         help="print per-storage IO (writes, reads, MB/s, latency) instead of the queues",
+    )
+    view.add_argument(
+        "--deletes",
+        action="store_true",
+        help="print the delete rate and what it costs (GC todo and resync growth)",
     )
     writes_parser.set_defaults(func=cmd_garage_writes)
 

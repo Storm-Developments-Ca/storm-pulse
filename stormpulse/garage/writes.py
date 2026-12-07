@@ -42,6 +42,9 @@ S3_WRITE_ENDPOINTS = frozenset(
     }
 )
 
+# S3 endpoints that delete (same label). One DeleteObjects request can name many keys.
+S3_DELETE_ENDPOINTS = frozenset({"DeleteObject", "DeleteObjects"})
+
 Part = Literal["node_stats", "workers", "metrics", "garage_toml"]
 Reason = Literal[
     admin_api.FetchFailure,
@@ -72,6 +75,26 @@ class Counters:
     bytes_written: int
     block_write: Histogram
     metadata_put: Histogram
+    # Delete requests answered, failed ones included (Garage counts every request).
+    s3_deletes: int
+
+
+@dataclass(frozen=True, slots=True)
+class DeleteLoad:
+    """Deletes between two readings, and how the GC todo and resync queue moved
+    beside them. Not wire: the table and ``health`` read it. A number is None when
+    its part was unread or its counter went back. Queue moves are net of what the
+    workers cleared, and writes add to both queues too."""
+
+    deletes_per_minute: float | None
+    gc_per_minute: float | None
+    resync_per_minute: float | None
+
+    @property
+    def gc_per_delete(self) -> float | None:
+        """GC todo growth per delete request; None unless both are above 0."""
+        d, g = self.deletes_per_minute, self.gc_per_minute
+        return g / d if d and g and d > 0 and g > 0 else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,6 +217,14 @@ def parse_metrics(text: str, *, monotonic: float) -> Counters | Reason:
         bytes_written=int(sum(v for n, _, v in samples if n == "block_bytes_written")),
         block_write=_histogram(samples, "block_write_duration"),
         metadata_put=_histogram(samples, "table_put_request_duration"),
+        s3_deletes=int(
+            sum(
+                v
+                for n, lb, v in samples
+                if n == "api_s3_request_duration_count"
+                and lb.get("api_endpoint") in S3_DELETE_ENDPOINTS
+            )
+        ),
     )
 
 
@@ -262,6 +293,24 @@ def rates(before: WritesReading, after: WritesReading) -> GarageWriteService | N
         metadata_write_mean_ms=_mean_ms(a.metadata_put, b.metadata_put),
         metadata_write_high_ms=_high_ms(a.metadata_put, b.metadata_put),
     )
+
+
+def delete_load(
+    before: WritesReading, after: WritesReading, elapsed_seconds: float
+) -> DeleteLoad:
+    """Deletes over the counters' own gap; queue moves over *elapsed_seconds*, the
+    real time between the two readings (queue lengths carry no time of their own)."""
+    deletes = None
+    a, b = before.counters, after.counters
+    if a is not None and b is not None and b.monotonic > a.monotonic:
+        if b.s3_deletes >= a.s3_deletes:
+            deletes = (b.s3_deletes - a.s3_deletes) / (b.monotonic - a.monotonic) * 60
+    gc = resync = None
+    if before.stats is not None and after.stats is not None and elapsed_seconds > 0:
+        per = 60 / elapsed_seconds
+        gc = (after.stats.gc_queue - before.stats.gc_queue) * per
+        resync = (after.stats.resync_queue - before.stats.resync_queue) * per
+    return DeleteLoad(deletes, gc, resync)
 
 
 def merkle_state(

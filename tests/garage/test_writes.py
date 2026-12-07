@@ -226,7 +226,7 @@ def _counters(
 ) -> Counters:
     # Every write in the 10 ms bucket: the high percentile reads 10 ms.
     h = Histogram(writes_n, seconds, ((0.01, writes_n), (0.1, 0)))
-    return Counters(at, h, 0, bytes_n, h, h)
+    return Counters(at, h, 0, bytes_n, h, h, 0)
 
 
 class TestRates:
@@ -256,8 +256,8 @@ class TestRates:
         # Lifetime is all fast; the 100 new writes are 90 fast, 10 slow: p95 is slow.
         a = Histogram(1000, 1.0, ((0.01, 1000), (0.1, 0)))
         b = Histogram(1100, 2.0, ((0.01, 1090), (0.1, 10)))
-        before = _reading(Counters(0.0, a, 0, 0, a, a))
-        after = _reading(Counters(10.0, b, 0, 0, b, b))
+        before = _reading(Counters(0.0, a, 0, 0, a, a, 0))
+        after = _reading(Counters(10.0, b, 0, 0, b, b, 0))
         r = writes.rates(before, after)
         assert r is not None
         assert r.s3_write_high_ms == pytest.approx(100.0)
@@ -524,8 +524,8 @@ class TestHuntedEdges:
         a = Histogram(0, 0.0, ((0.01, 0), (0.1, 0)))
         b = Histogram(100, 1.0, ((0.01, 95), (0.1, 5)))
         r = writes.rates(
-            _reading(Counters(0.0, a, 0, 0, a, a)),
-            _reading(Counters(10.0, b, 0, 0, b, b)),
+            _reading(Counters(0.0, a, 0, 0, a, a, 0)),
+            _reading(Counters(10.0, b, 0, 0, b, b, 0)),
         )
         assert r is not None and r.s3_write_high_ms == pytest.approx(10.0)
 

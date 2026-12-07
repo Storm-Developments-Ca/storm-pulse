@@ -41,6 +41,7 @@ def _garage(
             bytes_written=s3 * 4096,
             block_write=Histogram(0, 0.0, ()),
             metadata_put=Histogram(0, 0.0, ()),
+            s3_deletes=0,
         ),
         merkle_disabled=False,
     )

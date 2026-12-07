@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import TextIO
 
 from stormpulse.garage.config import GarageConfig
+from stormpulse.garage.writes import DeleteLoad, delete_load
 from stormpulse.garage.writes_blocks import (
     GarageNodeStats,
     GarageStorage,
@@ -28,6 +29,8 @@ HEADER_EVERY = 20
 DROP_ORDER = ("gc", "rsync", "wrk", "p95", "io10", "insq")
 # --storage: a device has no p95; reads leave before writes, data's before metadata's.
 STORAGE_DROP_ORDER = ("dp95", "mp95", "io10", "drMB", "mrMB", "dr/s", "mr/s")
+# --deletes: hints leave first, the delete rate and its cost never.
+DELETES_DROP_ORDER = ("wrk", "io10", "insq", "rs/m", "rsync")
 
 LEGEND = """\
 columns, service first:
@@ -55,7 +58,15 @@ columns with --storage, d for the data storage and m for metadata:
             (on ZFS: ops and bytes are summed over the pool's leaf devices, as
             zpool iostat's pool row is, so a mirror counts each copy; they come
             from /proc/diskstats, so block-layer merges and splits can differ
-            from zpool's; latency is the pool's, busy the worst member's)"""
+            from zpool's; latency is the pool's, busy the worst member's)
+
+columns with --deletes, beside MB/s, mdms, io10, io60 and the queue lengths:
+  del/m     delete requests answered per minute (DeleteObject and DeleteObjects;
+            one DeleteObjects request can name many keys)
+  gc/m rs/m GC todo and resync queue growth per minute, net of what the workers
+            cleared; writes add to both too, and resync moves in steps of 1,024
+  gc/del    GC todo growth per delete request: it rises with the number of
+            blocks each deleted object was stored as"""
 
 
 Store = Callable[[GarageWrites], GarageStorage | None]
@@ -66,6 +77,8 @@ class _Column:
     name: str
     width: int
     cell: Callable[[GarageWrites], str]
+    # Set on a delete column: it reads the gap's delete load, not the reading.
+    load: Callable[[DeleteLoad], str] | None = None
 
 
 def _ms(v: float | None) -> str:
@@ -91,6 +104,10 @@ def _count(n: int | None) -> str:
 
 def _pct(v: float | None) -> str:
     return "-" if v is None else f"{v:.0f}"
+
+
+def _move(v: float | None) -> str:
+    return "-" if v is None else f"{v:+.0f}"
 
 
 def _psi(v: float | None) -> str:
@@ -188,6 +205,24 @@ STORAGE_COLUMNS = (
 )
 
 
+def _load_column(name: str, width: int, show: Callable[[DeleteLoad], str]) -> _Column:
+    return _Column(name, width, lambda _w: "-", show)
+
+
+DELETES_COLUMNS = (
+    COLUMNS[0],
+    _load_column("del/m", 5, lambda d: _rate(d.deletes_per_minute)),
+    _load_column("gc/m", 6, lambda d: _move(d.gc_per_minute)),
+    _load_column("gc/del", 6, lambda d: _rate(d.gc_per_delete)),
+    _load_column("rs/m", 6, lambda d: _move(d.resync_per_minute)),
+    *(
+        c
+        for c in COLUMNS
+        if c.name in ("MB/s", "mdms", "io10", "io60", "insq", "gc", "rsync", "wrk")
+    ),
+)
+
+
 def fit(
     width: int,
     columns: tuple[_Column, ...] = COLUMNS,
@@ -227,11 +262,16 @@ class Table:
     """Prints rows; repeats the header every ``HEADER_EVERY`` rows and names each
     storage's device, pool and worst member, and the busy workers, when they change."""
 
-    def __init__(self, out: TextIO, width: int, *, storage: bool = False) -> None:
+    def __init__(
+        self, out: TextIO, width: int, *, storage: bool = False, deletes: bool = False
+    ) -> None:
         self._out = out
-        self._columns = (
-            fit(width, STORAGE_COLUMNS, STORAGE_DROP_ORDER) if storage else fit(width)
-        )
+        if deletes:
+            self._columns = fit(width, DELETES_COLUMNS, DELETES_DROP_ORDER)
+        elif storage:
+            self._columns = fit(width, STORAGE_COLUMNS, STORAGE_DROP_ORDER)
+        else:
+            self._columns = fit(width)
         self._rows = 0
         self._named: dict[str, tuple[str, ...]] = {}
         self._busy: frozenset[str] = frozenset()
@@ -245,7 +285,11 @@ class Table:
             self._print(f"{g.taken_at[11:19]} no reading: {after.reasons()}")
             return
         w = after.since(before)
-        self._print(_line(self._columns, [c.cell(w) for c in self._columns]))
+        load = delete_load(
+            before.garage, g, after.host.monotonic - before.host.monotonic
+        )
+        cells = [c.load(load) if c.load else c.cell(w) for c in self._columns]
+        self._print(_line(self._columns, cells))
         for label, s in (("data", w.data), ("meta", w.metadata)):
             if s is None:
                 continue
@@ -273,11 +317,13 @@ def watch(
     sleep: Callable[[float], None] = time.sleep,
     looker: Looker | None = None,
     storage: bool = False,
+    deletes: bool = False,
 ) -> None:
     """One row, or with *every* a row each *every* seconds until interrupted;
-    *storage* swaps the queue columns for per-storage IO."""
+    *storage* swaps the queue columns for per-storage IO, *deletes* for the
+    delete rate and what it costs."""
     looker = looker or Looker()
-    table = Table(out, width, storage=storage)
+    table = Table(out, width, storage=storage, deletes=deletes)
     before = looker.look(config)
     sleep(PAIR_GAP_SECONDS)
     while True:

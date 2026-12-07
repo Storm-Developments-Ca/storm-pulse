@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`garage investigate health` stops asking whether the Merkle updater is
+  meant to be off.** With `disable_merkle_updater = true` the Merkle queue is
+  cleared with that reason, and the open question is gone.
+
+- **`garage investigate health` blames maintenance only when it is recent.** A
+  maintenance line older than the log's last ten minutes is no longer
+  implicated beside pressure read now: an old snapshot is cleared, and an old
+  scrub, repair, rebalance or sync start is inconclusive, since it may still be
+  running. The evidence names the last line's time as well as the first.
+
 - **A bucket clear slows down when the node does.** `garage_bucket_clear`
   used to resend a failed batch at once and give up after three 30 s socket
   timeouts. After any failure it now waits before the next request, 5 s
@@ -40,6 +50,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the contract digest does not move.
 
 ### Added
+
+- **`stormpulse garage writes --deletes` prints the delete rate and what it
+  costs.** `del/m` is delete requests answered a minute, `gc/m` and `rs/m` are
+  how fast the GC todo and resync queue grow, and `gc/del` is GC todo growth per
+  delete request, which rises with the number of blocks each deleted object was
+  stored as. `MB/s`, `mdms`, IO pressure and the queue lengths print beside
+  them. Not with `--storage`. Nothing new goes on the wire.
+
+- **`garage investigate health` judges delete load.** It counts Garage's delete
+  request lines over the log's last ten minutes, so it still reads while
+  Garage's own metrics time out; Garage's delete counter stands in when the log
+  cannot be read. Ten delete requests a minute or more are implicated only
+  beside implicated IO pressure. The detail shows what the GC todo and resync
+  queue did over the reading gap.
 
 - **Garage sends a writes reading every five minutes, and the v1 digest moves.** `GarageState` gains one field, `writes`: the latest reading, with S3 write rates and latency, bytes written, block and metadata write latency, the Merkle, insert, GC and resync queue lengths, IO pressure, and the data and metadata storage by device or pool name. It names up to 8 of the workers Garage reports busy, and each storage carries its writes, reads and bytes read a second; `stormpulse garage writes --storage` prints those as a table. Rates are against the previous reading, over the real time between them. It is `null` until a reading succeeds. On ZFS the reading runs `zpool iostat` from `[garage] zpool_binary`, a new optional key that must be an absolute path and defaults to `/usr/sbin/zpool`. A sampler takes it on its own thread, so state collection and `garage_refresh` never wait for it. The agent sends numbers, never a verdict (CORE-016). A new `GarageState` field moves both the v1 `digest` and `contract_digest`: update the control plane first, then the agents.
 

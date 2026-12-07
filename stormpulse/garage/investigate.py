@@ -7,18 +7,21 @@ Readings are live only: a window that ends in the past judges the log alone.
 
 from __future__ import annotations
 
+import re
 import subprocess
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 
 from stormpulse.garage import writes
 from stormpulse.garage.config import GarageConfig
+from stormpulse.garage.writes import DeleteLoad, delete_load
 from stormpulse.garage.writes_blocks import GarageWrites
 from stormpulse.garage.writes_look import Look, Looker, remedy
 from stormpulse.sdk.investigate import CaseFile, SuspectReport, Verdict, Window
 
-TITLE = "garage write service, IO pressure, Merkle queue and shutdowns"
+TITLE = "garage write service, IO pressure, Merkle queue, deletes and shutdowns"
 RECEIPT = (
     "earned 2026-12-04: a node's Merkle queue drained from 26,056 to 666 in 64 "
     "minutes while IO pressure held at 33 to 52, and the old health read none of it."
@@ -29,7 +32,19 @@ READING_GAP_SECONDS = 10.0
 IO_PRESSURE_LIMIT = 10.0
 # A Merkle queue over this is implicated, draining or not.
 MERKLE_QUEUE_LIMIT = 100
+# Delete requests a minute at or over this, beside implicated IO pressure, implicate
+# the deletes. Receipt 2026-12-07: a node stalled at 26 a minute, ran at half speed at 10.
+DELETES_PER_MINUTE_LIMIT = 10.0
+# "Now" in the log is its last minutes: the delete rate is taken over them, and
+# maintenance is beside the pressure only when its last line falls inside them.
+RECENT_MINUTES = 10
 _LOG_TIMEOUT_SECONDS = 30.0
+
+# Garage's request line for a delete (src/api/common/generic_server.rs:170); the
+# error line for the same request opens with "error" (:211, :217) and is not counted.
+_DELETE_LINE = re.compile(
+    r"generic_server: (?!error ).* (?:DELETE /\S*|POST /\S*[?&]delete\S*)$"
+)
 
 # Garage's whole-store maintenance, by its own log text: admin repair launches
 # (src/api/admin/repair.rs:42-97), the scrub worker (src/block/repair.rs:318, :479)
@@ -69,6 +84,10 @@ class Readings:
         """Real seconds between the two, by the host half's clock."""
         return self.after.host.monotonic - self.before.host.monotonic
 
+    @property
+    def deletes(self) -> DeleteLoad:
+        return delete_load(self.before.garage, self.after.garage, self.elapsed_seconds)
+
 
 def run_health(
     config: GarageConfig,
@@ -98,18 +117,11 @@ def judge_health(
     means the log could not be read."""
     io_pressure = _io_pressure(readings)
     reports = [_s3_service(readings), io_pressure]
-    open_questions: list[str] = []
     merkle = _merkle(config, readings)
-    if merkle is None:
-        open_questions.append(
-            "The Merkle updater is off (disable_merkle_updater = true in garage.toml), "
-            "so the Merkle queue is not judged. Is it meant to be off?"
-        )
-    else:
-        reports.append(merkle)
+    reports.append(merkle)
+    reports.append(_delete_load(config, window, readings, log_lines, io_pressure))
     reports.append(_resync_errors(readings))
-    partners = [io_pressure] + ([merkle] if merkle is not None else [])
-    reports.append(_maintenance(config, window, log_lines, partners))
+    reports.append(_maintenance(config, window, log_lines, [io_pressure, merkle]))
     reports.append(_shutdowns(config, window, log_lines))
     return CaseFile(
         investigation="health",
@@ -117,7 +129,6 @@ def judge_health(
         receipt=RECEIPT,
         window=window.label,
         reports=tuple(reports),
-        open_questions=tuple(open_questions),
     )
 
 
@@ -180,14 +191,18 @@ def _io_pressure(r: Readings | None) -> SuspectReport:
     )
 
 
-def _merkle(config: GarageConfig, r: Readings | None) -> SuspectReport | None:
-    """None when the updater is off: no verdict, and the caller says so."""
+def _merkle(config: GarageConfig, r: Readings | None) -> SuspectReport:
     suspect = "Merkle queue"
     if r is None:
         return _past(suspect)
     before, after = r.before.garage, r.after.garage
     if after.merkle_disabled:
-        return None
+        return SuspectReport(
+            suspect,
+            Verdict.CLEARED,
+            "the updater is off (disable_merkle_updater = true in garage.toml)",
+            detail="No queue to judge.",
+        )
     if before.stats is None or after.stats is None:
         return _missing_garage(suspect, r, "node_stats")
     a, b = before.stats.merkle_queue, after.stats.merkle_queue
@@ -215,6 +230,101 @@ def _merkle(config: GarageConfig, r: Readings | None) -> SuspectReport | None:
     )
 
 
+def _delete_load(
+    config: GarageConfig,
+    window: Window,
+    r: Readings | None,
+    log_lines: list[str] | None,
+    io_pressure: SuspectReport,
+) -> SuspectReport:
+    """Deletes under the limit are cleared; over it they are implicated only beside
+    implicated IO pressure. The rate is the log's, so it reads while Garage's own
+    metrics time out; Garage's counter stands in when the log is unread."""
+    suspect = "delete load"
+    load = None if r is None else r.deletes
+    recent = None if log_lines is None else _recent_deletes(log_lines)
+    if recent is not None:
+        rate, evidence = recent
+    elif r is not None and load is not None and load.deletes_per_minute is not None:
+        rate = load.deletes_per_minute
+        evidence = f"{rate:,.1f} delete requests/min over {r.elapsed_seconds:.0f} s"
+    elif log_lines is None:
+        return _no_log(suspect, config, window)
+    else:
+        return SuspectReport(
+            suspect, Verdict.INCONCLUSIVE, "no timestamped lines in the log"
+        )
+    evidence += f" (limit {DELETES_PER_MINUTE_LIMIT:g}/min)"
+    cost = _delete_cost(r, load)
+    if rate < DELETES_PER_MINUTE_LIMIT:
+        return SuspectReport(suspect, Verdict.CLEARED, evidence, detail=cost)
+    if io_pressure.verdict is Verdict.IMPLICATED:
+        return SuspectReport(
+            suspect,
+            Verdict.IMPLICATED,
+            evidence,
+            detail=f"Running beside implicated IO pressure. {cost}".strip(),
+        )
+    if io_pressure.verdict is Verdict.INCONCLUSIVE:
+        return SuspectReport(
+            suspect,
+            Verdict.INCONCLUSIVE,
+            evidence,
+            detail=f"Cannot tell whether it hurts: IO pressure is inconclusive. {cost}".strip(),
+            remedy=io_pressure.remedy,
+        )
+    return SuspectReport(
+        suspect,
+        Verdict.CLEARED,
+        evidence,
+        detail=f"IO pressure is not implicated. {cost}".strip(),
+    )
+
+
+def _recent_deletes(log_lines: list[str]) -> tuple[float, str] | None:
+    """Delete requests a minute over the log's last ``RECENT_MINUTES`` (less
+    when the log is shorter, never under one minute), and the evidence line; None
+    when no line carries a timestamp. Counts lines only: no path is kept."""
+    stamps = [s for s in (_when(line) for line in log_lines) if s is not None]
+    if not stamps:
+        return None
+    end = stamps[-1]
+    minutes = min(
+        float(RECENT_MINUTES), max(1.0, (end - stamps[0]).total_seconds() / 60)
+    )
+    start = end - timedelta(minutes=minutes)
+    total = recent = 0
+    for line in log_lines:
+        if _DELETE_LINE.search(line) is None:
+            continue
+        total += 1
+        at = _when(line)
+        if at is not None and at >= start:
+            recent += 1
+    rate = recent / minutes
+    return rate, (
+        f"{recent:,} delete requests in the {minutes:.0f} min to {end:%H:%M:%S} UTC, "
+        f"{rate:,.1f}/min; {total:,} in the window"
+    )
+
+
+def _delete_cost(r: Readings | None, load: DeleteLoad | None) -> str:
+    """What the queues did over the reading gap: evidence, never judged."""
+    if r is None or load is None or load.gc_per_minute is None:
+        return ""
+    a, b = r.before.garage.stats, r.after.garage.stats
+    if a is None or b is None:
+        return ""
+    line = (
+        f"GC todo {a.gc_queue:,} -> {b.gc_queue:,} ({_signed(load.gc_per_minute)}/min), "
+        f"resync {a.resync_queue:,} -> {b.resync_queue:,} in {r.elapsed_seconds:.0f} s"
+    )
+    per = load.gc_per_delete
+    if per is not None:
+        line += f"; GC todo grew {per:,.1f} per delete request"
+    return line + " (shown, not judged)."
+
+
 def _resync_errors(r: Readings | None) -> SuspectReport:
     suspect = "resync errors"
     if r is None:
@@ -239,21 +349,45 @@ def _maintenance(
     partners: list[SuspectReport],
 ) -> SuspectReport:
     """Maintenance alone is cleared; it is implicated only beside IO pressure or the
-    Merkle queue, and unknown while either of those is unknown."""
+    Merkle queue, and unknown while either of those is unknown. Lines older than the
+    log's last ``RECENT_MINUTES`` are not beside anything read now."""
     suspect = "maintenance load"
     if log_lines is None:
         return _no_log(suspect, config, window)
     kinds: dict[str, int] = {}
-    first = ""
+    first = last = ""
+    last_at = end = None
     for line in log_lines:
+        end = _when(line) or end
         kind = next((k for marker, k in _MAINTENANCE if marker in line), None)
         if kind is not None:
             kinds[kind] = kinds.get(kind, 0) + 1
-            first = first or _stamp(line)
+            last, last_at = _stamp(line), _when(line)
+            first = first or last
     if not kinds:
         return SuspectReport(suspect, Verdict.CLEARED, "no maintenance lines in window")
     seen = ", ".join(f"{k} {n}" for k, n in sorted(kinds.items()))
     evidence = f"{seen}; first at {first}"
+    if last != first:
+        evidence += f", last at {last}"
+    if last_at and end and end - last_at > timedelta(minutes=RECENT_MINUTES):
+        ago = f"The last line is {(end - last_at).total_seconds() / 60:,.0f} min before the log's end"
+        if set(kinds) == {"snapshot"}:
+            return SuspectReport(
+                suspect,
+                Verdict.CLEARED,
+                evidence,
+                detail=f"{ago}: not beside what is read now.",
+            )
+        return SuspectReport(
+            suspect,
+            Verdict.INCONCLUSIVE,
+            evidence,
+            detail=f"{ago}; a scrub, repair, rebalance or sync that started "
+            "then may still be running.",
+            remedy=f"{config.docker_binary} exec {config.container_name} "
+            f"{config.garage_binary} worker list",
+        )
     implicated = [p.suspect for p in partners if p.verdict is Verdict.IMPLICATED]
     if implicated:
         return SuspectReport(
@@ -379,6 +513,14 @@ def _num(v: float | None) -> str:
 
 def _signed(v: float | None) -> str:
     return "-" if v is None else f"{v:+,.0f}"
+
+
+def _when(line: str) -> datetime | None:
+    """The docker timestamp a line opens with, to the second; None when it has none."""
+    try:
+        return datetime.strptime(line[:19], "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        return None
 
 
 def _stamp(line: str) -> str:
