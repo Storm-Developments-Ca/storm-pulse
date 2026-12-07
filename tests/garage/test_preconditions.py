@@ -55,6 +55,27 @@ class TestCheckGarageVersion:
         ):
             assert preconditions.check_garage_version(cfg) is None
 
+    def test_an_untagged_v2_build_passes(self, tmp_path: Path) -> None:
+        cfg = _make_config(tmp_path)
+        out = "garage cargo:2.6.0 [features: bundled-libs, lmdb, sqlite]\n"
+        with patch(
+            "stormpulse.garage.preconditions.subprocess.run",
+            return_value=_completed(0, stdout=out),
+        ):
+            assert preconditions.check_garage_version(cfg) is None
+
+    def test_an_untagged_v1_or_v12_build_fails(self, tmp_path: Path) -> None:
+        cfg = _make_config(tmp_path)
+        for out in ("garage cargo:1.3.0 [features: lmdb]\n", "garage cargo:12.0.0\n"):
+            with patch(
+                "stormpulse.garage.preconditions.subprocess.run",
+                return_value=_completed(0, stdout=out),
+            ):
+                assert (
+                    preconditions.check_garage_version(cfg)
+                    == "garage_version_unsupported"
+                )
+
     def test_v1_fails(self, tmp_path: Path) -> None:
         cfg = _make_config(tmp_path)
         with patch(

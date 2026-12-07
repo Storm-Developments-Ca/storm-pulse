@@ -8,6 +8,7 @@ configure metadata durability in garage.toml at deployment."""
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
 import tomllib
 
@@ -16,6 +17,7 @@ from stormpulse.garage.config import GarageConfig
 logger = logging.getLogger(__name__)
 
 _TIMEOUT_SECONDS = 15
+_V2 = re.compile(r"(?:\bv|\bcargo:)2\.")
 
 
 def warn_if_s3_root_domain_set(config: GarageConfig) -> None:
@@ -64,9 +66,9 @@ def check_garage_version(config: GarageConfig) -> str | None:
         return "garage_unreachable"
     if proc.returncode != 0:
         return "garage_unreachable"
-    # Accept both "garage v2.x.y" and "v2.x.y" CLI output.
+    # A release prints "garage v2.x.y"; a build with no git tag prints "garage cargo:2.x.y".
     out = (proc.stdout or "").strip().lower()
-    if "v2." not in out:
+    if not _V2.search(out):
         return "garage_version_unsupported"
     return None
 
