@@ -18,6 +18,7 @@ class FollowPipe:
     _CHUNK_BYTES = 65536
     # Once a read holds lines it waits only this long for more of the burst.
     _SETTLE_SECONDS = 0.05
+    _EXIT_WAIT_SECONDS = 1.0
     _TERMINATE_GRACE_SECONDS = 3.0
 
     def __init__(self, argv: list[str]) -> None:
@@ -76,8 +77,17 @@ class FollowPipe:
         return self._ended
 
     def exit_code(self) -> int | None:
-        """The exit code if the command has exited on its own, else None."""
-        return self._proc.poll()
+        """The exit code if the command has exited on its own, else None.
+
+        Output closes a moment before the exit can be collected, so an ended
+        stream waits up to a second for it.
+        """
+        if not self._ended:
+            return self._proc.poll()
+        try:
+            return self._proc.wait(timeout=self._EXIT_WAIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            return None
 
     def close(self) -> None:
         """End the command and reap it; safe to call twice."""

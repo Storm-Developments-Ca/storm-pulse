@@ -23,6 +23,7 @@ from unittest.mock import patch
 import pytest
 
 from stormpulse.config import LogGroupConfig
+from stormpulse.logging.follow import FollowPipe
 from stormpulse.logging.outcome import ReadFailed
 from stormpulse.logging.positions import LogPositionStore
 from stormpulse.logging.receipt import Receipt
@@ -443,3 +444,16 @@ def test_confirm_shipped_refuses_another_groups_or_units_cursor(tmp_path: Path) 
         Receipt("guard", "other.service", None, "", "s=1;i=11")
     )
     assert store.get_cursor("guard") == "s=1;i=9"
+
+
+def test_an_exit_is_seen_even_when_output_closes_first() -> None:
+    """Output ends a moment before the exit can be collected: still an exit, with its code."""
+    pipe = FollowPipe(["sh", "-c", "exec 1>&-; sleep 0.3; exit 3"])
+    try:
+        deadline = time.monotonic() + 5
+        while not pipe.ended and time.monotonic() < deadline:
+            pipe.lines(10, 0.05)
+        assert pipe.ended
+        assert pipe.exit_code() == 3
+    finally:
+        pipe.close()
