@@ -11,12 +11,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A log group can leave a line shape on the node.** `exclude_pattern` is a
   regex on a `[[log_groups]]` entry. A line it matches is not shipped; it stays
-  in the node's own log and is counted in the batch's `declined`. It applies
-  after `filter_contains`. Unset, every line ships as before. A pattern that
+  in the node's own log and is counted as `declined` in the agent's own
+  `Shipped log.batch` line. It applies after `filter_contains`. Unset, every
+  line ships as before. A pattern that
   does not compile is ignored with a warning and the group ships every line: a
   broken filter never hides an error.
 
 ### Changed
+
+- **A journald group reads through one `journalctl` kept open.** The agent
+  used to start `journalctl` for every batch, and each start can cost seconds
+  on a large journal, so a busy unit's stream fell behind. One `journalctl
+  --follow` now stays open per group and each read takes a batch from it; what
+  is not yet taken waits in the pipe, so memory stays bounded. The checkpoint
+  still moves only on an acknowledged batch, and the stream restarts at the
+  checkpoint after an unacknowledged batch, an exit or an agent restart. A
+  `journalctl` that ends, by exit or by signal, or whose output cannot be read,
+  is reported as a failed read before it is started again.
 
 - **`garage investigate health` stops asking whether the Merkle updater is
   meant to be off.** With `disable_merkle_updater = true` the Merkle queue is

@@ -49,7 +49,8 @@ class AgentDependencies:
 
     registry: dict[str, CommandSpec]
     shippers: dict[str, LogShipper]
-    streaming_tailers: list[StreamingDockerTailer]
+    # Readers holding a subprocess open, closed at shutdown.
+    streaming_tailers: list[StreamingDockerTailer | JournaldTailer]
     integrations: dict[str, IntegrationRuntime]
 
 
@@ -216,7 +217,7 @@ def build_agent_dependencies(
     )
 
     shippers: dict[str, LogShipper] = {}
-    streaming_tailers: list[StreamingDockerTailer] = []
+    streaming_tailers: list[StreamingDockerTailer | JournaldTailer] = []
     if log_position_store is not None:
         for group in config.log_groups:
             if not group.enabled:
@@ -229,7 +230,9 @@ def build_agent_dependencies(
             elif group.source_type == "docker":
                 tailer = DockerTailer(group, log_position_store)
             elif group.source_type == "journald":
-                tailer = JournaldTailer(group, log_position_store)
+                journal = JournaldTailer(group, log_position_store)
+                streaming_tailers.append(journal)
+                tailer = journal
             else:
                 tailer = LogTailer(group, log_position_store)
             shippers[group.name] = LogShipper(group, tailer)

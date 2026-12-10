@@ -277,3 +277,35 @@ def test_disabled_log_groups_are_skipped(tmp_path: Path) -> None:
         assert deps.shippers == {}
     finally:
         store.close()
+
+
+def test_a_journald_group_is_closed_at_shutdown(tmp_path: Path) -> None:
+    """It holds a journalctl open, so shutdown must reach it to end it."""
+    from stormpulse.logging import LogPositionStore
+
+    store = LogPositionStore(tmp_path / "pos.db")
+    try:
+        cfg = replace(
+            build_config(tmp_path),
+            log_groups=[
+                LogGroupConfig(
+                    name="guard",
+                    enabled=True,
+                    source_type="journald",
+                    source_path=Path(""),
+                    filter_contains="",
+                    parser="journald",
+                    ship_interval_seconds=5.0,
+                    max_lines_per_batch=100,
+                    unit="example.service",
+                ),
+            ],
+        )
+        deps = build_agent_dependencies(
+            cfg,
+            signoff_sealed=False,
+            log_position_store=store,
+        )
+        assert deps.streaming_tailers == [deps.shippers["guard"].tailer]
+    finally:
+        store.close()

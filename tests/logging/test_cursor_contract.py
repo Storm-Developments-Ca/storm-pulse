@@ -56,24 +56,33 @@ for _ in range(3000 if "--follow" in args else 1):
     time.sleep(0.02)
 """
 
-# Honours --lines 1 and --after-cursor by position in the unit's record file.
+# Honours --lines 1 and --after-cursor by position in the unit's record file;
+# --follow prints later records. A journal that is gone fails, exit 1.
 _FAKE_JOURNALCTL = """\
-import json, sys
+import json, sys, time
 from pathlib import Path
 args = sys.argv[1:]
 unit = args[args.index("--unit") + 1]
 path = Path({root!r}) / (unit + ".jsonl")
-records = path.read_text().splitlines() if path.exists() else []
+def read():
+    return path.read_text().split(chr(10))[:-1] if path.exists() else []
+records = read()
 if "--lines" in args:
-    records = records[-1:]
-else:
-    cursor = args[args.index("--after-cursor") + 1]
-    cursors = [json.loads(r)["__CURSOR"] for r in records]
-    if cursor not in cursors:
-        sys.exit("Failed to seek to cursor")
-    records = records[cursors.index(cursor) + 1:]
-for record in records:
-    print(record)
+    print(*records[-1:], sep=chr(10))
+    sys.exit(0)
+cursor = args[args.index("--after-cursor") + 1]
+cursors = [json.loads(r)["__CURSOR"] for r in records]
+if cursor not in cursors:
+    sys.exit("Failed to seek to cursor")
+seen = cursors.index(cursor) + 1
+for _ in range(3000 if "--follow" in args else 1):
+    if not path.exists():
+        sys.exit("Failed to open journal")
+    records = read()
+    for record in records[seen:]:
+        print(record, flush=True)
+    seen = len(records)
+    time.sleep(0.02)
 """
 
 
@@ -146,7 +155,7 @@ class Source:
     def restart(self) -> Loop:
         """An agent restart: tailers closed, nothing left pending."""
         for tailer in self.world.opened:
-            if isinstance(tailer, StreamingDockerTailer):
+            if isinstance(tailer, StreamingDockerTailer | JournaldTailer):
                 tailer.close()
         self.world.pending = PendingBatches()
         return self.shipper()
@@ -165,7 +174,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
     w = World(root=tmp_path, store=LogPositionStore(tmp_path / "pos.db"))
     yield w
     for tailer in w.opened:
-        if isinstance(tailer, StreamingDockerTailer):
+        if isinstance(tailer, StreamingDockerTailer | JournaldTailer):
             tailer.close()
     w.store.close()
 

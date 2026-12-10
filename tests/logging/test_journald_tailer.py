@@ -1,16 +1,21 @@
 """Tests for JournaldTailer.
 
 The failure this class has to avoid is losing a window: a backlog larger than
-one batch must drain over successive intervals, never be skipped, and a
-journalctl that cannot run must leave the stored cursor exactly where it was.
+one batch must drain over successive reads, never be skipped, and a journalctl
+that cannot run must leave the stored cursor exactly where it was. Reads run
+against a stand-in journalctl, a real process on a real pipe.
 """
 
 from __future__ import annotations
 
 import io
 import json
+import os
+import stat
+import sys
 import time
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -127,70 +132,222 @@ def test_an_empty_journal_leaves_the_group_unseeded(tmp_path: Path) -> None:
     assert store.get_cursor("guard") is None
 
 
-def test_reads_after_the_stored_cursor(tmp_path: Path) -> None:
+# Honours --lines 1 and --follow --after-cursor by position in the unit's record
+# file, logs each start, and fails as journalctl does when ``fail`` exists.
+_STAND_IN = """\
+import json, os, sys, time
+from pathlib import Path
+args = sys.argv[1:]
+root = Path({root!r})
+unit = args[args.index("--unit") + 1]
+with (root / "spawns.log").open("a") as f:
+    f.write(json.dumps({{"pid": os.getpid(), "args": args}}) + chr(10))
+if (root / "fail").exists():
+    sys.exit("No such unit")
+path = root / (unit + ".jsonl")
+def records():
+    return path.read_text().split(chr(10))[:-1] if path.exists() else []
+def cursor_of(record):
+    try:
+        return json.loads(record)["__CURSOR"]
+    except ValueError:
+        return None
+if "--lines" in args:
+    print(*records()[-1:], sep=chr(10))
+    sys.exit(0)
+cursors = [cursor_of(r) for r in records()]
+after = args[args.index("--after-cursor") + 1]
+if after not in cursors:
+    sys.exit("Failed to seek to cursor")
+seen = cursors.index(after) + 1
+for _ in range(3000 if "--follow" in args else 1):
+    now = records()
+    for record in now[seen:]:
+        sys.stdout.write(record + chr(10))
+    sys.stdout.flush()
+    seen = len(now)
+    time.sleep(0.02)
+"""
+
+
+@dataclass
+class Journal:
+    """One unit's journal behind the stand-in, and the tailer reading it."""
+
+    root: Path
+    store: LogPositionStore
+    tailer: JournaldTailer
+
+    def write(self, *records: str) -> None:
+        with (self.root / "example.service.jsonl").open("a") as f:
+            f.writelines(record + "\n" for record in records)
+
+    def spawns(self) -> list[dict[str, Any]]:
+        log = self.root / "spawns.log"
+        return [json.loads(line) for line in log.read_text().splitlines()]
+
+    def read(self, max_lines: int = 2) -> tuple[list[str], Receipt]:
+        """One read that got lines, retried while the stand-in starts."""
+        deadline = time.monotonic() + 5
+        while True:
+            lines, receipt = self.tailer.read_new_lines(max_lines)
+            if lines or time.monotonic() > deadline:
+                return lines, receipt
+
+    def messages(self, max_lines: int = 2) -> list[str]:
+        lines, receipt = self.read(max_lines)
+        self.tailer.confirm_shipped(receipt)
+        return [json.loads(line)["MESSAGE"] for line in lines]
+
+
+@pytest.fixture
+def journal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Journal]:
+    """A journal seeded at cursor ``s=1;i=9``, with the checkpoint on it."""
+    exe = tmp_path / "bin" / "journalctl"
+    exe.parent.mkdir()
+    exe.write_text(f"#!{sys.executable}\n" + _STAND_IN.format(root=str(tmp_path)))
+    exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("PATH", f"{exe.parent}{os.pathsep}{os.environ['PATH']}")
     store = LogPositionStore(tmp_path / "pos.db")
     store.set_cursor("guard", "example.service", "s=1;i=9")
-    tailer = JournaldTailer(_make_group(), store)
+    j = Journal(tmp_path, store, JournaldTailer(_make_group(), store))
+    j.write(_record("s=1;i=9", "seed"))
+    yield j
+    j.tailer.close()
+    store.close()
 
-    with _popen(_record("s=1;i=10", "new line")) as popen:
-        lines, receipt = tailer.read_new_lines(10)
-        from_cursor, to_cursor = receipt.from_position, receipt.to_position
 
-    argv = popen.call_args[0][0]
-    assert "--after-cursor" in argv
+def _backlog(first: int, last: int) -> list[str]:
+    return [_record(f"s=1;i={i}", f"line {i}") for i in range(first, last + 1)]
+
+
+def test_reads_after_the_stored_cursor(journal: Journal) -> None:
+    journal.write(_record("s=1;i=10", "new line"))
+
+    lines, receipt = journal.read(10)
+
+    argv = journal.spawns()[0]["args"]
     assert argv[argv.index("--after-cursor") + 1] == "s=1;i=9"
+    assert "--follow" in argv and "--lines" not in argv
+    assert "--boot=all" in argv, "--follow alone skips lines from before a reboot"
     assert len(lines) == 1
-    assert from_cursor == "s=1;i=9"
-    assert to_cursor == "s=1;i=10"
+    assert (receipt.from_position, receipt.to_position) == ("s=1;i=9", "s=1;i=10")
 
 
-def test_a_backlog_drains_oldest_first_over_intervals(tmp_path: Path) -> None:
-    """The whole reason --lines is not passed alongside --after-cursor: it
-    returns the NEWEST n, which would skip the oldest of a backlog."""
-    store = LogPositionStore(tmp_path / "pos.db")
-    store.set_cursor("guard", "example.service", "s=1;i=9")
-    tailer = JournaldTailer(_make_group(), store)  # max_lines_per_batch is 2
-
-    out = [_record(f"s=1;i={i}", f"line {i}") for i in (10, 11, 12)]
-    with _popen(out) as popen:
-        lines, receipt = tailer.read_new_lines(2)
-        to_cursor = receipt.to_position
-
-    assert "--lines" not in popen.call_args[0][0]
-    assert [json.loads(line)["MESSAGE"] for line in lines] == ["line 10", "line 11"]
-    assert to_cursor == "s=1;i=11", "cursor must stop at the last line actually taken"
-
-
-def test_a_backlog_is_read_one_batch_deep_and_journalctl_stopped(
-    tmp_path: Path,
+def test_a_backlog_drains_oldest_first_through_one_journalctl(
+    journal: Journal,
 ) -> None:
-    """A read costs one batch however deep the backlog: a burst's backlog once
-    took seven seconds a read and the group never caught up."""
-    store = LogPositionStore(tmp_path / "pos.db")
-    store.set_cursor("guard", "example.service", "s=1;i=9")
-    tailer = JournaldTailer(_make_group(), store)
+    """Starting journalctl costs seconds on a big journal: a backlog pays it once."""
+    journal.write(*_backlog(10, 15))
 
-    backlog = [_record(f"s=1;i={i}", f"line {i}") for i in range(10, 10_010)]
-    with _popen(backlog) as popen:
-        lines, receipt = tailer.read_new_lines(2)
-    proc = popen.return_value
+    drained = [journal.messages(2) for _ in range(3)]
 
-    assert len(lines) == 2
-    assert receipt.to_position == "s=1;i=11"
-    assert proc.pulled == 2, "journalctl was read past the batch"
-    assert proc.killed, "journalctl was left printing the rest of the backlog"
+    assert drained == [
+        ["line 10", "line 11"],
+        ["line 12", "line 13"],
+        ["line 14", "line 15"],
+    ]
+    assert journal.store.get_cursor("guard") == "s=1;i=15"
+    assert len(journal.spawns()) == 1, "journalctl was started again mid-backlog"
 
 
-def test_a_read_never_exceeds_the_per_interval_cap(tmp_path: Path) -> None:
-    store = LogPositionStore(tmp_path / "pos.db")
-    store.set_cursor("guard", "example.service", "s=1;i=9")
-    tailer = JournaldTailer(_make_group(), store)
+def test_lines_written_later_arrive_through_the_same_journalctl(
+    journal: Journal,
+) -> None:
+    journal.write(_record("s=1;i=10", "first"))
+    assert journal.messages() == ["first"]
 
-    backlog = [_record(f"s=1;i={i}", f"line {i}") for i in range(10, 1_510)]
-    with _popen(backlog):
-        lines, _ = tailer.read_new_lines(5_000)
+    journal.write(_record("s=1;i=11", "later"))
+
+    assert journal.messages() == ["later"]
+    assert len(journal.spawns()) == 1
+
+
+def test_a_deep_backlog_is_left_in_the_pipe_not_read_into_memory(
+    journal: Journal,
+) -> None:
+    """The reader takes a batch and stops: journalctl blocks on its full pipe."""
+    journal.write(*_backlog(10, 20_009))
+
+    lines, receipt = journal.read(2)
+    time.sleep(0.3)
+
+    assert len(lines) == 2 and receipt.to_position == "s=1;i=11"
+    assert journal.tailer.buffered_bytes() < 200_000
+
+
+def test_a_read_never_exceeds_the_per_interval_cap(journal: Journal) -> None:
+    journal.write(*_backlog(10, 1_509))
+
+    lines, _ = journal.read(5_000)
 
     assert len(lines) == 1_000
+
+
+def test_an_unconfirmed_batch_is_read_again_from_the_checkpoint(
+    journal: Journal,
+) -> None:
+    """A batch whose ACK never came must not be skipped by the open stream."""
+    journal.write(*_backlog(10, 13))
+    first, _ = journal.read(2)
+
+    again, receipt = journal.read(2)
+
+    assert again == first
+    assert receipt.from_position == "s=1;i=9"
+    assert journal.store.get_cursor("guard") == "s=1;i=9"
+
+
+def test_a_journalctl_that_died_is_reported_then_started_again_at_the_checkpoint(
+    journal: Journal, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A reader killed from outside must show up, not be replaced in silence."""
+    journal.write(*_backlog(10, 11))
+    assert journal.messages() == ["line 10", "line 11"]
+    os.kill(journal.spawns()[0]["pid"], 9)
+
+    with pytest.raises(ReadFailed) as failed:
+        journal.tailer.read_new_lines(2)
+    journal.write(*_backlog(12, 13))
+
+    assert failed.value.reason is ReadFailureReason.TOOL_FAILED
+    assert "exit -9" in caplog.text
+    assert journal.messages() == ["line 12", "line 13"]
+    argv = journal.spawns()[-1]["args"]
+    assert argv[argv.index("--after-cursor") + 1] == "s=1;i=11"
+
+
+def test_a_stream_that_cannot_be_read_is_ended_and_started_again(
+    journal: Journal,
+) -> None:
+    """journalctl still runs but its pipe fails: the reader must not stay stuck on it."""
+    journal.write(*_backlog(10, 11))
+    assert journal.messages() == ["line 10", "line 11"]
+    journal.write(*_backlog(12, 13))
+
+    with (
+        patch("stormpulse.logging.follow.os.read", side_effect=OSError("EIO")),
+        pytest.raises(ReadFailed) as failed,
+    ):
+        journal.tailer.read_new_lines(2)
+
+    assert failed.value.reason is ReadFailureReason.READ_ERROR
+    assert journal.messages() == ["line 12", "line 13"]
+    first, second = journal.spawns()
+    with pytest.raises(ProcessLookupError):
+        os.kill(first["pid"], 0)
+    assert second["args"][second["args"].index("--after-cursor") + 1] == "s=1;i=11"
+
+
+def test_close_ends_journalctl(journal: Journal) -> None:
+    journal.write(_record("s=1;i=10", "line"))
+    journal.read()
+    pid = journal.spawns()[0]["pid"]
+
+    journal.tailer.close()
+
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
 
 
 def test_confirm_shipped_persists_the_cursor(tmp_path: Path) -> None:
@@ -214,86 +371,43 @@ def test_confirm_shipped_ignores_an_empty_cursor(tmp_path: Path) -> None:
     )
 
 
-def test_unparseable_records_do_not_advance_the_cursor(tmp_path: Path) -> None:
-    store = LogPositionStore(tmp_path / "pos.db")
-    store.set_cursor("guard", "example.service", "s=1;i=9")
-    tailer = JournaldTailer(_make_group(), store)
+def test_unparseable_records_are_read_again_and_never_advance_the_cursor(
+    journal: Journal,
+) -> None:
+    journal.write("not json", "also not json")
 
-    with _popen("not json\nalso not json\n"):
-        lines, receipt = tailer.read_new_lines(10)
-        from_cursor, to_cursor = receipt.from_position, receipt.to_position
+    lines, receipt = journal.read(10)
+    again, _ = journal.read(10)
 
-    assert len(lines) == 2
-    assert to_cursor == from_cursor == "s=1;i=9", "re-reading beats losing the window"
+    assert lines == again == ["not json", "also not json"]
+    assert receipt.to_position == receipt.from_position == "s=1;i=9", (
+        "re-reading beats losing the window"
+    )
 
 
-def test_a_missing_journalctl_says_the_tool_is_missing(tmp_path: Path) -> None:
-    store = LogPositionStore(tmp_path / "pos.db")
-    store.set_cursor("guard", "example.service", "s=1;i=9")
-    tailer = JournaldTailer(_make_group(), store)
-
+def test_a_missing_journalctl_says_the_tool_is_missing(journal: Journal) -> None:
     with (
-        patch(
-            "stormpulse.logging.tailer.subprocess.Popen", side_effect=FileNotFoundError
-        ),
+        patch("stormpulse.logging.tailer._JOURNALCTL_BINARY", "/nonexistent/jctl"),
         pytest.raises(ReadFailed) as failed,
     ):
-        tailer.read_new_lines(10)
+        journal.tailer.read_new_lines(10)
 
     assert failed.value.reason is ReadFailureReason.TOOL_MISSING
-    assert store.get_cursor("guard") == "s=1;i=9"
-
-
-def test_a_timeout_keeps_what_was_read_and_kills_journalctl(tmp_path: Path) -> None:
-    store = LogPositionStore(tmp_path / "pos.db")
-    store.set_cursor("guard", "example.service", "s=1;i=9")
-    tailer = JournaldTailer(_make_group(), store)
-
-    slow = [_record(f"s=1;i={i}", f"line {i}") for i in (10, 11, 12)]
-    with (
-        patch("stormpulse.logging.tailer._JOURNALCTL_TIMEOUT_SECONDS", 0.05),
-        _popen(slow, delay=0.04) as popen,
-    ):
-        lines, receipt = tailer.read_new_lines(10)
-        to_cursor = receipt.to_position
-
-    assert popen.return_value.killed
-    assert [json.loads(line)["MESSAGE"] for line in lines] == ["line 10"], (
-        "a timed-out read keeps what it got: the receipt ends at the last record taken"
-    )
-    assert to_cursor == "s=1;i=10"
+    assert journal.store.get_cursor("guard") == "s=1;i=9"
 
 
 def test_a_nonzero_exit_says_the_tool_failed_and_carries_no_stderr(
-    tmp_path: Path,
+    journal: Journal,
 ) -> None:
-    store = LogPositionStore(tmp_path / "pos.db")
-    store.set_cursor("guard", "example.service", "s=1;i=9")
-    tailer = JournaldTailer(_make_group(), store)
+    (journal.root / "fail").touch()
 
-    with _popen(stderr="No such unit", rc=1), pytest.raises(ReadFailed) as failed:
-        tailer.read_new_lines(10)
+    with pytest.raises(ReadFailed) as failed:
+        for _ in range(20):
+            journal.tailer.read_new_lines(10)
 
     assert failed.value.reason is ReadFailureReason.TOOL_FAILED
     assert "unit" not in str(failed.value)
-    assert store.get_cursor("guard") == "s=1;i=9"
-
-
-def test_a_timeout_with_nothing_read_says_the_read_timed_out(tmp_path: Path) -> None:
-    store = LogPositionStore(tmp_path / "pos.db")
-    store.set_cursor("guard", "example.service", "s=1;i=9")
-    tailer = JournaldTailer(_make_group(), store)
-
-    stalled = [_record("s=1;i=10", "too late")]
-    with (
-        patch("stormpulse.logging.tailer._JOURNALCTL_TIMEOUT_SECONDS", 0.02),
-        _popen(stalled, delay=0.2),
-        pytest.raises(ReadFailed) as failed,
-    ):
-        tailer.read_new_lines(10)
-
-    assert failed.value.reason is ReadFailureReason.READ_TIMED_OUT
-    assert store.get_cursor("guard") == "s=1;i=9"
+    assert journal.store.get_cursor("guard") == "s=1;i=9"
 
 
 def test_a_seed_that_cannot_run_says_so_and_stays_unseeded(tmp_path: Path) -> None:
@@ -310,16 +424,11 @@ def test_a_seed_that_cannot_run_says_so_and_stays_unseeded(tmp_path: Path) -> No
     assert store.get_cursor("guard") is None
 
 
-def test_the_unit_is_passed_to_journalctl(tmp_path: Path) -> None:
-    store = LogPositionStore(tmp_path / "pos.db")
-    store.set_cursor("svc", "my-daemon.service", "s=1;i=9")
-    tailer = JournaldTailer(_make_group("svc", "my-daemon.service"), store)
+def test_the_unit_is_passed_to_journalctl(journal: Journal) -> None:
+    journal.tailer.read_new_lines(10)
 
-    with _popen() as popen:
-        tailer.read_new_lines(10)
-
-    argv = popen.call_args[0][0]
-    assert argv[argv.index("--unit") + 1] == "my-daemon.service"
+    argv = journal.spawns()[0]["args"]
+    assert argv[argv.index("--unit") + 1] == "example.service"
 
 
 def test_confirm_shipped_refuses_another_groups_or_units_cursor(tmp_path: Path) -> None:

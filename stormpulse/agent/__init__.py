@@ -25,6 +25,7 @@ from stormpulse.auth import NonceStore
 from stormpulse.commands.jobs import JobManager
 from stormpulse.config import Config
 from stormpulse.logging import (
+    JournaldTailer,
     LogPositionStore,
     LogShipper,
     PulseLogger,
@@ -72,7 +73,9 @@ class Agent:
         )
         self.registry = deps.registry
         self.shippers: dict[str, LogShipper] = deps.shippers
-        self.streaming_tailers: list[StreamingDockerTailer] = deps.streaming_tailers
+        self.streaming_tailers: list[StreamingDockerTailer | JournaldTailer] = (
+            deps.streaming_tailers
+        )
         # CORE-005: one runtime per configured Integration, keyed by id. The
         # generic heir of the old garage_live/garage_state pair.
         self.integrations: dict[str, IntegrationRuntime] = deps.integrations

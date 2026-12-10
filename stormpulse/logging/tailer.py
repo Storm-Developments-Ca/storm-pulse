@@ -19,6 +19,7 @@ import threading
 from collections.abc import Callable, Collection
 
 from stormpulse.config import LogGroupConfig
+from stormpulse.logging.follow import FollowPipe
 from stormpulse.logging.outcome import ReadFailed
 from stormpulse.logging.positions import LogPositionStore
 from stormpulse.logging.receipt import FileGeneration, Receipt, holds_back
@@ -185,19 +186,29 @@ class LogTailer:
 
 
 class JournaldTailer:
-    """Tail a systemd unit's journal via ``journalctl --after-cursor``.
+    """Tail a systemd unit's journal through one ``journalctl --follow``.
 
     The position is the journal's own cursor, so no offset or rotation to
-    track. A unit needs no log file setup, and the journal adds timestamps.
-    Run via ``asyncio.to_thread``.
+    track. Starting journalctl can cost seconds on a big journal, so one stays
+    open and each read takes a batch from it; it restarts at the checkpoint
+    whenever the checkpoint is not where the stream stands. Run via
+    ``asyncio.to_thread``.
     """
 
     # A pull read: the log loop holds it while its batch is in flight.
     reads_ahead = False
 
+    # How long a read waits for a first record before saying nothing is new.
+    _EMPTY_WAIT_SECONDS = 0.5
+
     def __init__(self, group: LogGroupConfig, position_store: LogPositionStore) -> None:
         self._group = group
         self._store = position_store
+        self._follow: FollowPipe | None = None
+        # The cursor the open stream has delivered up to; None: not trusted.
+        self._at: str | None = None
+        # Read (log worker) and close (shutdown) run in different threads.
+        self._lock = threading.Lock()
 
     def _argv(self, args: list[str]) -> list[str]:
         return [
@@ -308,10 +319,12 @@ class JournaldTailer:
             self._seed()
             return ([], self._receipt("", ""))
 
-        taken = self._records(
-            ["--after-cursor", stored], min(max_lines, MAX_LINES_PER_INTERVAL)
+        follow = self._following(stored)
+        taken = follow.lines(
+            min(max_lines, MAX_LINES_PER_INTERVAL), self._EMPTY_WAIT_SECONDS
         )
         if not taken:
+            self._check_alive(follow)
             return ([], self._receipt(stored, stored))
 
         to_cursor = ""
@@ -320,11 +333,81 @@ class JournaldTailer:
             if to_cursor:
                 break
         if not to_cursor:
-            # Every record we took is unparseable, so there is no cursor to
-            # advance to. Do not move the position: re-reading is the correct
-            # failure, losing the window is not.
+            # No cursor to advance to, so the position stays and the stream is
+            # no longer trusted: re-reading is the failure, losing the window is not.
+            self._at = None
             return (taken, self._receipt(stored, stored))
+        self._at = to_cursor
         return (taken, self._receipt(stored, to_cursor))
+
+    def _following(self, stored: str) -> FollowPipe:
+        """The open stream when it stands at ``stored``, else a new one from there.
+
+        They differ when a batch was never acknowledged or the stream ended.
+        """
+        with self._lock:
+            if self._follow is not None and self._at == stored:
+                return self._follow
+            self._close()
+            try:
+                # --follow alone prints the current boot only (systemd 261), which
+                # would skip what a unit wrote between the checkpoint and a reboot.
+                self._follow = FollowPipe(
+                    self._argv(["--follow", "--boot=all", "--after-cursor", stored])
+                )
+            except FileNotFoundError:
+                logger.warning(
+                    "journalctl not found for group %s; journald groups need systemd",
+                    self._group.name,
+                )
+                raise ReadFailed(ReadFailureReason.TOOL_MISSING) from None
+            except OSError as exc:
+                logger.warning(
+                    "journalctl could not start for group %s: %s",
+                    self._group.name,
+                    exc,
+                )
+                raise ReadFailed(ReadFailureReason.READ_ERROR) from None
+            self._at = stored
+            return self._follow
+
+    def _check_alive(self, follow: FollowPipe) -> None:
+        """An ended stream is dropped and the read fails, so the loss is reported.
+
+        The next read starts a new journalctl at the checkpoint. A follow never
+        ends on its own, so any exit, a signal included, is a failure.
+        """
+        if not follow.ended:
+            return
+        code = follow.exit_code()
+        with self._lock:
+            self._close()
+        if code is None:
+            logger.warning(
+                "journalctl output could not be read for group %s; ended it",
+                self._group.name,
+            )
+            raise ReadFailed(ReadFailureReason.READ_ERROR)
+        logger.warning(
+            "journalctl ended for group %s (exit %d)", self._group.name, code
+        )
+        raise ReadFailed(ReadFailureReason.TOOL_FAILED)
+
+    def _close(self) -> None:
+        if self._follow is not None:
+            self._follow.close()
+        self._follow = None
+        self._at = None
+
+    def close(self) -> None:
+        """End journalctl. Called on agent shutdown."""
+        with self._lock:
+            self._close()
+
+    def buffered_bytes(self) -> int:
+        """Bytes read from journalctl and not yet handed out."""
+        follow = self._follow
+        return follow.buffered_bytes() if follow is not None else 0
 
     def confirm_shipped(self, receipt: Receipt) -> bool:
         """Store the receipt's end cursor; refuse an empty one or another unit's."""
