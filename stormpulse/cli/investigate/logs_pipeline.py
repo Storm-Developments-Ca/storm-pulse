@@ -21,9 +21,10 @@ def judge_group_health(  # skylos: ignore[SKY-C304,SKY-L028] one return per verd
     """One log group's verdict from its shipped batches plus, when lines
     were dropped and none shipped, a raw-source sample fed through its parser.
 
-    ``declined`` is noise the parser leaves out by rule (garage_s3: the agent's
-    own read-only admin polls, requests naming no key), so lines=0 declined=N
-    is a healthy filter. An agent older than the split counts both as dropped.
+    ``declined`` is noise left out by rule (garage_s3: the agent's own admin
+    polls, requests naming no key; any group: its ``exclude_pattern``), so
+    lines=0 declined=N is a healthy filter. An agent older than the split
+    counts both as dropped.
     """
     suspect = f"group {group_name}"
     if not batches:

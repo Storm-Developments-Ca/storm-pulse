@@ -1490,3 +1490,44 @@ max_lines_per_batch = 200
     )
     cfg = load_config(write_config(toml))
     assert cfg.log_groups[0].container_name == ""
+
+
+_GROUP_WITH_PATTERN = (
+    MINIMAL_VALID
+    + """
+[[log_groups]]
+name = "x"
+enabled = true
+source_type = "file"
+source_path = "/var/log/x.log"
+parser = "stormpulse"
+ship_interval_seconds = 10
+max_lines_per_batch = 100
+exclude_pattern = {pattern}
+"""
+)
+
+
+def test_log_groups_exclude_pattern_is_read(
+    write_config: Callable[[str], Path],
+) -> None:
+    toml = _GROUP_WITH_PATTERN.format(pattern="'status=[23]\\d\\d '")
+    cfg = load_config(write_config(toml))
+    assert cfg.log_groups[0].exclude_pattern == r"status=[23]\d\d "
+
+
+def test_log_groups_exclude_pattern_defaults_to_none(
+    write_config: Callable[[str], Path],
+) -> None:
+    toml = _GROUP_WITH_PATTERN.replace("exclude_pattern = {pattern}\n", "")
+    assert load_config(write_config(toml)).log_groups[0].exclude_pattern == ""
+
+
+def test_log_groups_exclude_pattern_that_does_not_compile_ships_every_line(
+    write_config: Callable[[str], Path],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING)
+    cfg = load_config(write_config(_GROUP_WITH_PATTERN.format(pattern="'status=['")))
+    assert [g.exclude_pattern for g in cfg.log_groups] == [""]
+    assert "exclude_pattern" in caplog.text

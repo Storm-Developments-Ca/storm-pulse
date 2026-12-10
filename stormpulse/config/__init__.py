@@ -103,6 +103,9 @@ class LogGroupConfig:
     container_name: str = ""
     docker_binary: str = _DEFAULT_DOCKER_BINARY
     unit: str = ""
+    # A regex for lines left on the node: matched after ``filter_contains``,
+    # counted as declined, never shipped. Empty leaves nothing behind.
+    exclude_pattern: str = ""
 
 
 # Top-level TOML tables Foundation knows by name. Every other table is an
@@ -840,6 +843,18 @@ def _parse_one_log_group(
         )
 
     filter_contains = optional_key(entry, "filter_contains", str, "", ctx)
+    exclude_pattern = optional_key(entry, "exclude_pattern", str, "", ctx)
+    try:
+        re.compile(exclude_pattern)
+    except re.error as exc:
+        # A broken pattern must not blind the group: ship every line instead.
+        logger.warning(
+            "'exclude_pattern' in %s is not a valid regex (%s); ignoring it, "
+            "so this group ships every line. Fix the pattern and restart.",
+            ctx,
+            exc,
+        )
+        exclude_pattern = ""
 
     return LogGroupConfig(
         name=name,
@@ -853,6 +868,7 @@ def _parse_one_log_group(
         container_name=container_name,
         docker_binary=docker_binary,
         unit=unit,
+        exclude_pattern=exclude_pattern,
     )
 
 

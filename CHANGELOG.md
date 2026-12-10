@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A log group can leave a line shape on the node.** `exclude_pattern` is a
+  regex on a `[[log_groups]]` entry. A line it matches is not shipped; it stays
+  in the node's own log and is counted in the batch's `declined`. It applies
+  after `filter_contains`. Unset, every line ships as before. A pattern that
+  does not compile is ignored with a warning and the group ships every line: a
+  broken filter never hides an error.
+
 ### Changed
 
 - **`garage investigate health` stops asking whether the Merkle updater is

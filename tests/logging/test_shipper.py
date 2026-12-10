@@ -475,3 +475,78 @@ def test_a_batch_says_whether_its_read_filled_the_cap(tmp_path: Path) -> None:
     rest = shipper.collect_batch()
     assert isinstance(rest, Batch) and not rest.more
     store.close()
+
+
+# ---------------------------------------------------------------------------
+# exclude_pattern: a line shape the group leaves on the node
+# ---------------------------------------------------------------------------
+
+_QUIET = r"<< status=[23]\d\d req_chunks="
+
+
+def _journal_line(message: str) -> str:
+    return json.dumps(
+        {
+            "__REALTIME_TIMESTAMP": "1765370000000000",
+            "MESSAGE": message,
+            "_SYSTEMD_UNIT": "some-proxy.service",
+        }
+    )
+
+
+def _collect_excluding(tmp_path: Path, messages: list[str], pattern: str) -> Batch:
+    store = LogPositionStore(tmp_path / "pos.db")
+    log = tmp_path / "journal.log"
+    log.write_text("".join(_journal_line(m) + "\n" for m in messages))
+    group = LogGroupConfig(
+        name="test",
+        enabled=True,
+        source_type="file",
+        source_path=log,
+        filter_contains="",
+        parser="journald",
+        ship_interval_seconds=10.0,
+        max_lines_per_batch=50,
+        exclude_pattern=pattern,
+    )
+    batch = LogShipper(group, LogTailer(group, store)).collect_batch()
+    store.close()
+    assert isinstance(batch, Batch)
+    return batch
+
+
+def test_an_excluded_line_shape_stays_on_the_node_and_is_counted(
+    tmp_path: Path,
+) -> None:
+    """Successes are left behind; a failure, an error and other lines ship."""
+    kept = [
+        "enforce << status=503 req_chunks=0 req_bytes=0",
+        'enforce << status=200 err="upstream reset" req_chunks=1 req_bytes=9',
+        "enforce << status=0 req_chunks=0 req_bytes=0",
+        "guard deny status=507 slug=pool_exhausted",
+        "guard reload: applied policy generation 7",
+    ]
+    quiet = [
+        "enforce << status=200 req_chunks=1 req_bytes=4096",
+        "enforce << status=204 req_chunks=0 req_bytes=0",
+        "shadow << status=304 req_chunks=0 req_bytes=0",
+    ]
+    batch = _collect_excluding(tmp_path, [quiet[0], *kept, *quiet[1:]], _QUIET)
+    assert [entry["message"] for entry in batch.lines] == kept
+    assert (batch.declined, batch.dropped) == (3, 0)
+
+
+def test_a_read_of_only_excluded_lines_still_moves_its_position(
+    tmp_path: Path,
+) -> None:
+    """Nothing ships, the count does, and the receipt covers the whole read."""
+    messages = ["enforce << status=200 req_chunks=1 req_bytes=1"] * 5
+    batch = _collect_excluding(tmp_path, messages, _QUIET)
+    assert (batch.lines, batch.declined, batch.dropped) == ([], 5, 0)
+    assert batch.to_position != batch.from_position
+
+
+def test_no_exclude_pattern_ships_every_line(tmp_path: Path) -> None:
+    messages = ["enforce << status=200 req_chunks=1 req_bytes=1"] * 3
+    batch = _collect_excluding(tmp_path, messages, "")
+    assert (len(batch.lines), batch.declined) == (3, 0)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Any
@@ -34,7 +35,8 @@ class Batch:
     # The read filled its cap, so the source likely holds more: the loop reads
     # again on this batch's ACK instead of sleeping the interval.
     more: bool = False
-    # Lines the parser left out by rule; ``dropped`` counts only failed reads.
+    # Lines left out by rule (the parser's, or the group's ``exclude_pattern``);
+    # ``dropped`` counts only failed reads.
     declined: int = 0
 
     @property
@@ -60,6 +62,9 @@ class LogShipper:
         if parser is None:
             raise ValueError(f"Unknown parser: {group.parser!r}")
         self._parser: Callable[[str], Parsed] = parser
+        self._exclude = (
+            re.compile(group.exclude_pattern) if group.exclude_pattern else None
+        )
 
     @property
     def group_name(self) -> str:
@@ -107,8 +112,14 @@ class LogShipper:
         if not matched:
             consumed = self._skip_filtered(receipt, pending)
             return Empty(more=more and consumed, at=at)
+        # Excluded lines stay in the node's own log; the batch carries their count.
+        excluded = 0
+        if self._exclude is not None:
+            wanted = [line for line in matched if not self._exclude.search(line)]
+            excluded = len(matched) - len(wanted)
+            matched = wanted
         parsed, declined, dropped = self._parse(matched, bucket_id_resolver)
-        return Batch(parsed, dropped, receipt, more=more, declined=declined)
+        return Batch(parsed, dropped, receipt, more=more, declined=declined + excluded)
 
     def _parse(
         self, lines: list[str], bucket_id_resolver: BucketIdResolver | None
