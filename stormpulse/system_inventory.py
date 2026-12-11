@@ -18,7 +18,12 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from stormpulse.protocol import InventoryPackagesPayload, SourcePackage
+from stormpulse.protocol import (
+    InventoryPackagesPayload,
+    InventorySnapsPayload,
+    SnapPackage,
+    SourcePackage,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -190,3 +195,45 @@ def collect_source_packages() -> InventoryPackagesPayload | None:
         logger.info('dpkg is unsettled or unreadable; packages not sent')
         return None
     return InventoryPackagesPayload(release=release, packages=packages)
+
+
+_SNAP_HEADER = ('Name', 'Version')
+# snapd's own words for an empty list; some versions print them on stdout.
+_NO_SNAPS = 'No snaps are installed yet'
+
+
+def parse_snap_list(text: str) -> list[SnapPackage] | None:
+    """``snap list`` rows as (name, version), sorted; [] when snapd holds none.
+
+    None for output shaped unlike ``snap list``: a partial list prunes, so none is sent.
+    """
+    lines = [line.split() for line in text.splitlines() if line.strip()]
+    if not lines or text.startswith(_NO_SNAPS):
+        return []
+    if tuple(lines[0][:2]) != _SNAP_HEADER or any(len(row) < 2 for row in lines[1:]):
+        return None
+    rows = sorted((row[0], row[1]) for row in lines[1:])
+    return [SnapPackage(name=name, version=version) for name, version in rows]
+
+
+def collect_snaps() -> InventorySnapsPayload | None:
+    """The node's installed snaps. None means send nothing: no ``snap`` binary,
+    snapd not answering (a disabled socket), or output not shaped like a list."""
+    if shutil.which('snap') is None:
+        return None
+    try:
+        res = subprocess.run(
+            ['snap', 'list', '--unicode=never', '--color=never'],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.warning('snap list failed: %s', exc)
+        return None
+    if res.returncode != 0:
+        logger.info('snap list exited %d; snaps not sent', res.returncode)
+        return None
+    snaps = parse_snap_list(res.stdout)
+    return None if snaps is None else InventorySnapsPayload(snaps=snaps)

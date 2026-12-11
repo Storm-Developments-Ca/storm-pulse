@@ -30,6 +30,7 @@ class MessageType(StrEnum):
     EVENTS_BATCH = "events.batch"
     SIGNOFF_STATE = "signoff.state"
     INVENTORY_PACKAGES = "inventory.packages"
+    INVENTORY_SNAPS = "inventory.snaps"
 
     # Dashboard → Agent (actionable)
     COMMAND_REQUEST = "command.request"
@@ -362,6 +363,22 @@ class InventoryPackagesPayload(WirePayload):
 
 
 @dataclass(frozen=True, slots=True)
+class SnapPackage(WirePayload):
+    """One installed snap at one version, as ``snap list`` names it."""
+
+    name: str
+    version: str
+
+
+@dataclass(frozen=True, slots=True)
+class InventorySnapsPayload(WirePayload):
+    """Payload for ``inventory.snaps``: every installed snap, the whole list each
+    time. Empty means snapd answered and holds none; the receiver replaces."""
+
+    snaps: list[SnapPackage]
+
+
+@dataclass(frozen=True, slots=True)
 class SignoffStatePayload(WirePayload):
     """Payload for signoff.state messages (agent -> dashboard).
 
@@ -493,6 +510,7 @@ MESSAGES: Mapping[MessageType, MessageSpec] = {
     MessageType.EVENTS_BATCH: MessageSpec(_OUT, EventsBatchPayload),
     MessageType.SIGNOFF_STATE: MessageSpec(_OUT, SignoffStatePayload),
     MessageType.INVENTORY_PACKAGES: MessageSpec(_OUT, InventoryPackagesPayload),
+    MessageType.INVENTORY_SNAPS: MessageSpec(_OUT, InventorySnapsPayload),
     MessageType.COMMAND_REQUEST: MessageSpec(_IN, CommandRequestPayload),
     MessageType.COMMAND_SEQUENCE: MessageSpec(_IN, CommandSequencePayload),
     MessageType.LOG_BATCH_ACK: MessageSpec(_IN, LogBatchAckPayload),

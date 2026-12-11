@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from stormpulse import system_inventory
+from stormpulse.protocol import SnapPackage
 
 
 def _inventory_from(
@@ -156,3 +157,74 @@ def test_a_host_without_dpkg_query_sends_nothing(
     _dpkg_host(tmp_path, monkeypatch, _DPKG)
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     assert system_inventory.collect_source_packages() is None
+
+
+# A 26.04 node's `snap list`, as --unicode=never prints the publisher mark.
+_SNAPS = """Name    Version   Rev    Tracking         Publisher            Notes
+snapd   2.78      28332  latest/stable    canonical**          snapd
+core24  20261022  2307   latest/stable    canonical**          base
+hwctl   0.11.1    146    latest/stable/…  ce-certification-qa  -
+"""
+
+
+def test_snap_list_rows_are_sent_as_name_and_version_sorted_by_name() -> None:
+    assert system_inventory.parse_snap_list(_SNAPS) == [
+        SnapPackage(name="core24", version="20261022"),
+        SnapPackage(name="hwctl", version="0.11.1"),
+        SnapPackage(name="snapd", version="2.78"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "text", ["", "No snaps are installed yet. Try 'snap install hello-world'.\n"]
+)
+def test_snapd_holding_no_snaps_sends_an_empty_list(text: str) -> None:
+    assert system_inventory.parse_snap_list(text) == []
+
+
+@pytest.mark.parametrize(
+    "text", ["error: cannot communicate with server\n", "Name Version\nlonely\n"]
+)
+def test_output_shaped_unlike_a_list_sends_nothing(text: str) -> None:
+    assert system_inventory.parse_snap_list(text) is None
+
+
+def _snap_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, out: str, exit_code: int = 0
+) -> Path:
+    """A stand-in `snap`, the only one on PATH; it records its argv."""
+    (tmp_path / "out").write_text(out)
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    tool = bindir / "snap"
+    tool.write_text(
+        f'#!/bin/sh\nprintf "%s\\n" "$@" > {tmp_path}/argv\n'
+        f"/bin/cat {tmp_path}/out\nexit {exit_code}\n"
+    )
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bindir))
+    return tmp_path / "argv"
+
+
+def test_collect_snaps_asks_for_plain_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    argv = _snap_host(tmp_path, monkeypatch, _SNAPS)
+    payload = system_inventory.collect_snaps()
+    assert payload is not None and len(payload.snaps) == 3
+    assert argv.read_text().split() == ["list", "--unicode=never", "--color=never"]
+
+
+def test_snapd_not_answering_sends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A disabled snapd.socket: `snap list` exits 1, and an empty list would prune every row.
+    _snap_host(tmp_path, monkeypatch, "", exit_code=1)
+    assert system_inventory.collect_snaps() is None
+
+
+def test_a_host_without_snap_sends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert system_inventory.collect_snaps() is None

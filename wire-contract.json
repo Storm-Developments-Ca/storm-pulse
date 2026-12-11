@@ -2073,7 +2073,7 @@
       "result": null
     }
   },
-  "contract_digest": "sha256:bde161e7d83ea36909b64db28c9f64ddcb144ed54f4123bc3956845eebc2fbe7",
+  "contract_digest": "sha256:44a896c83437de152bbd57aefee87ae4aed037cb5fb3c97fed0469bcc801872b",
   "digest": "sha256:f497cbf7cf7e39f85ee2dd55fda1839b43d8a3125f4404d7534569e0c08e2eee",
   "digest_covers": "integrations",
   "integration_events": {
@@ -2645,6 +2645,7 @@
               "events.batch",
               "signoff.state",
               "inventory.packages",
+              "inventory.snaps",
               "command.request",
               "command.sequence",
               "log.batch.ack",
@@ -2899,6 +2900,31 @@
       },
       "direction": "agent->dashboard",
       "root": "InventoryPackagesPayload"
+    },
+    "inventory.snaps": {
+      "classes": {
+        "InventorySnapsPayload": {
+          "snaps": {
+            "nullable": false,
+            "required": true,
+            "type": "array"
+          }
+        },
+        "SnapPackage": {
+          "name": {
+            "nullable": false,
+            "required": true,
+            "type": "string"
+          },
+          "version": {
+            "nullable": false,
+            "required": true,
+            "type": "string"
+          }
+        }
+      },
+      "direction": "agent->dashboard",
+      "root": "InventorySnapsPayload"
     },
     "log.batch": {
       "classes": {

@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The agent reports a node's installed snaps.** A new agent-sent message,
+  `inventory.snaps`, carries every installed snap as `{name, version}` from
+  `snap list`. It is sent at session start, then whenever the list differs
+  (read every 300 s: snaps refresh outside dpkg, with no status file to watch).
+  An empty list means snapd answered and holds none. A host without `snap`, a
+  snapd that does not answer (a disabled socket) or output not shaped like a
+  list sends nothing. This adds a message type, so the contract digest moves:
+  update the control plane first, then the agents.
+
 - **A log group can leave a line shape on the node.** `exclude_pattern` is a
   regex on a `[[log_groups]]` entry. A line it matches is not shipped; it stays
   in the node's own log and is counted as `declined` in the agent's own
