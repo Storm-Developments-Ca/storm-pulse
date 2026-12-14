@@ -281,7 +281,9 @@ known log signature. In load order:
   `dropped` rising with `lines=0` is a format mismatch, and `docker
   logs --timestamps <container> | tail` shows the line.
 - **Jobs** (`JobManager`): long-running commands, max 6 concurrent,
-  serialized against the Garage admin API.
+  serialized against the Garage admin API. One manager for the agent's
+  life: a started job runs on across a reconnect and its answer is
+  resent until acked (CORE-017).
 - **Heartbeat**: one tiny send per interval. It is the canary, never
   the load.
 

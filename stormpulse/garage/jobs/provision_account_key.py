@@ -18,7 +18,7 @@ from typing import Any
 from stormpulse.commands.jobs import JobHandler, JobOutcome, ProgressCallback
 from stormpulse.garage import admin_api
 from stormpulse.garage.config import GarageConfig
-from stormpulse.garage.jobs import RollbackStatus
+from stormpulse.garage.jobs import RollbackStatus, create_key_miss, key_left_by_name
 from stormpulse.protocol import FailureReason
 
 logger = logging.getLogger(__name__)
@@ -114,7 +114,14 @@ async def run_provision_account_key(
         )
 
     # ---- Step 1: CreateKey with the tier's create capability ----
-    await progress("starting", 0, _TOTAL_STEPS, "Creating account key")
+    await progress(
+        "starting",
+        0,
+        _TOTAL_STEPS,
+        "Creating account key",
+        object=new_key_name,
+        step="account_key_create",
+    )
     info, err = await asyncio.to_thread(
         admin_api.create_key,
         admin_url=admin_url,
@@ -123,12 +130,15 @@ async def run_provision_account_key(
         allow_create_bucket=allow_create_bucket,
     )
     if info is None:
+        miss = create_key_miss(
+            err, new_key_name, FailureReason.ACCOUNT_KEY_CREATE_FAILED
+        )
         return _failure(
-            failure_reason=FailureReason.ACCOUNT_KEY_CREATE_FAILED,
+            failure_reason=miss.reason,
             new_key_id=None,
             stderr=err,
             started_at=started_at,
-            extras_extra={},
+            extras_extra=miss.extras(),
         )
     new_key_id = info.get("accessKeyId") or ""
     new_secret = info.get("secretAccessKey") or ""
@@ -140,11 +150,7 @@ async def run_provision_account_key(
             new_key_id=None,
             stderr="CreateKey response missing accessKeyId",
             started_at=started_at,
-            extras_extra={
-                "manual_cleanup_required": [
-                    {"type": "key_unknown_id", "name": new_key_name},
-                ],
-            },
+            extras_extra={"manual_cleanup_required": key_left_by_name(new_key_name)},
         )
 
     # ---- Success ----

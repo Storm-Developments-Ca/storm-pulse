@@ -95,9 +95,9 @@ class _Live:
         async def send(envelope: Envelope) -> None:
             self.sent.append(envelope)
 
-        self.jobs = JobManager(cfg.agent.id, send)
-        self.agent.job_manager = self.jobs
         self.ws = AsyncMock()
+        self.jobs = JobManager(cfg.agent.id, send, socket=self.ws)
+        self.agent.job_manager = self.jobs
 
     def results(self) -> list[dict[str, Any]]:
         return _ws_payloads(self.ws) + [

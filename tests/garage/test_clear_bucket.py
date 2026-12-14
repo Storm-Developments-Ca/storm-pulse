@@ -191,6 +191,8 @@ class _ProgressRecorder:
         *,
         transfer: object | None = None,
         bytes_freed: int | None = None,
+        object: str | None = None,
+        step: str | None = None,
     ) -> None:
         self.events.append((stage, current, total, message, bytes_freed))
 

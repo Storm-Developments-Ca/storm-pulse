@@ -88,12 +88,14 @@ The suite is extensible: a later ADR that mechanizes a new invariant adds a func
 
 **Function 22 - One owner for outbound frames.** The outbox is the one module that writes to the socket: a pass-through that catches nothing, so each producer keeps its own failure handling and the wire is unchanged. The check walks `stormpulse/` by AST and fails on any `.send(` attribute call, whatever the receiver is named, so a renamed socket is caught too. The outbox is excluded by path as the owner; elsewhere only `outbox.send` passes, and only where the module imports `outbox` from `stormpulse.agent`. Added 2026-11-18, when 20 direct socket sends in 7 files moved onto it and 0 remained. Sealed at the commit that lands this line.
 
+**Function 23 - Secrets never at rest.** [CORE-017](017-every-garage-job-ends-in-a-known-outcome.md) d5: a create's result carries a new key's secret, held in memory until its ack and never written to disk or a log. The check walks `stormpulse/` by AST and fails on a log call (a level method on a receiver named `log`, `logger` or `logging`) or a file write (`write_text`, `write_bytes`, `write`, `writelines`, `dump`, the `atomic_write` helpers) when an argument names a secret-bearing value: an identifier, string subscript or `.get` key shaped like a secret, password, token or credential, or a whole answer (`payload`, `envelope`, `result`, `params`, `stdout`) passed bare, in an f-string or through a serializer. A field read off an answer names only that field; a name ending `_file`, `_path` or `_dir` is a location; `sys.stdout` and `sys.stderr` print and store nothing. A name is a proxy, so the stronger guard is the canary test (`tests/agent/test_secrets_never_at_rest.py`), which drives a recognizable credential through a create, the pending list, a resend, an ack, an expiry, a handler exception and a shutdown, and finds it in no log record and no file under the state dir. Added 2026-12-13 with 0 offenders. Sealed at the commit that lands this line.
+
 One candidate check - asserting every command in the registry uses an absolute binary path - remains unmechanized: most coupled to registry internals, hardest to mechanize cleanly. It stays a code-review concern until it earns its place.
 
 **Mechanization.**
 
 - Function 1 runs as `lint-imports`.
-- Functions 2 through 22 live in a `fitness/` package at the repo root: a sibling of `tests/`, deliberately not under it and not listed in `[tool.pytest.ini_options] testpaths`. Plain Python, not pytest. `python -m fitness` runs them all.
+- Functions 2 through 23 live in a `fitness/` package at the repo root: a sibling of `tests/`, deliberately not under it and not listed in `[tool.pytest.ini_options] testpaths`. Plain Python, not pytest. `python -m fitness` runs them all.
 - The `fitness/` runner runs every check and reports every violation before exiting non-zero, never fail-fast. Stopping at the first violation would hide the rest; the cost of decoupling from pytest is hand-rolled reporting, and the reporting has to be honest.
 - `make fitness` runs the whole suite: `lint-imports && python -m fitness`.
 

@@ -48,8 +48,10 @@ async def test_cleanup_stays_owned_and_duplicate_request_is_rejected():
     task = manager._jobs['r']
     await manager.shutdown_all(CancelReason.SHUTDOWN)
     assert task.done() and manager.active_count() == 0
+    # The manager's "starting" opens the attempt (CORE-017 d3).
     assert [call.args[0].type.value for call in send.call_args_list] == [
-        'command.result'
+        'command.progress',
+        'command.result',
     ]
     with pytest.raises(JobManagerClosing, match='Retry after'):
         manager.start('new', 'demo', 'demo', succeeds)
@@ -62,6 +64,8 @@ async def test_cancelled_result_send_never_produces_contradictory_cancellation(w
     sent = []
 
     async def send(frame):
+        if frame.type.value != 'command.result':
+            return  # the manager's "starting" (CORE-017 d3)
         if written:
             sent.append(frame.type.value)
         entered.set()
@@ -92,15 +96,19 @@ async def test_concurrent_shutdowns_settle_cleanup_and_cancel_only_once():
 
     send = AsyncMock()
     manager = JobManager('a', send)
-    manager.start('r', 'demo', 'demo', handler)
+    manager.start('r', 'demo', 'garage', handler)
     await entered.wait()
     await asyncio.gather(
         manager.shutdown_all(CancelReason.SHUTDOWN),
         manager.shutdown_all(CancelReason.SHUTDOWN),
     )
     assert cleaned == [True]
-    assert send.await_count == 1
-    assert send.call_args.args[0].type.value == 'command.cancelled'
+    # Started, so a stop says unknown (CORE-017 d5), once for both shutdowns.
+    assert [call.args[0].type.value for call in send.call_args_list] == [
+        'command.progress',
+        'command.result',
+    ]
+    assert send.call_args_list[1].args[0].payload['outcome'] == 'unknown'
 
 
 @pytest.mark.asyncio
@@ -110,7 +118,7 @@ async def test_cancellation_before_first_instruction_is_reaped():
     task = manager._jobs['r']
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
-    assert manager._jobs == {} and manager._job_command == {}
+    assert manager._jobs == {} and manager._accepted == {}
 
 
 @pytest.mark.asyncio
@@ -127,12 +135,14 @@ async def test_handler_returning_after_cancellation_cannot_send_success():
 
     send = AsyncMock()
     manager = JobManager('a', send)
-    manager.start('r', 'demo', 'demo', handler)
+    manager.start('r', 'demo', 'garage', handler)
     await entered.wait()
     await manager.shutdown_all(CancelReason.SHUTDOWN)
-    assert [call.args[0].type.value for call in send.call_args_list] == [
-        'command.cancelled'
-    ]
+    # The manager's "starting", then no late progress and no success: the
+    # stop's unknown is the one result (CORE-017 d5).
+    sent = [call.args[0] for call in send.call_args_list]
+    assert [e.type.value for e in sent] == ['command.progress', 'command.result']
+    assert sent[1].payload['outcome'] == 'unknown'
 
 
 # ---------------------------------------------------------------------------
@@ -210,7 +220,7 @@ async def test_refresh_never_publishes_through_a_replacement_session(garage_agen
 
     sent, hops = await _run_refresh(garage_agent, at, swap)
     assert hops == _HOPS[at]
-    assert sent == ['command.result']
+    assert sent == ['command.progress', 'command.result']
     new_send.assert_not_called()
     assert garage_agent.integrations['garage'].pending_pushes == {}
     assert _bucket_size(garage_agent) == (42 if at == 'metrics' else 0)
@@ -229,6 +239,6 @@ async def test_refresh_never_publishes_through_a_closing_session(garage_agent, a
 
     sent, hops = await _run_refresh(garage_agent, at, close)
     assert hops == _HOPS[at]
-    assert sent == ['command.result']
+    assert sent == ['command.progress', 'command.result']
     assert garage_agent.integrations['garage'].pending_pushes == {}
     assert _bucket_size(garage_agent) == (42 if at == 'metrics' else 0)

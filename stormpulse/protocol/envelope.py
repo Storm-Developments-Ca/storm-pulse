@@ -168,7 +168,7 @@ def _make_envelope(
 
 
 # The catalogue reversed for this side: outbound and both-way rows only, since
-# ``AckPayload`` rides under three inbound types and the full map is not injective.
+# ``AckPayload`` rides under two inbound types and the full map is not injective.
 _OUTBOUND_ROWS = [
     (msg_type, spec.payload)
     for msg_type, spec in MESSAGES.items()

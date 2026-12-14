@@ -40,3 +40,7 @@ The node knows sooner and better.
 
 - A wire-contract addition (`attempts` on the result), declared per CORE-008.
 - An integration using it needs this agent version; it says so in its minimum.
+- Since [CORE-017](017-every-garage-job-ends-in-a-known-outcome.md) the manager,
+  not the handler, opens each attempt with `starting` (d3). A granted retry
+  spends its window, never the Garage queue limit (d2), and each Garage
+  attempt but a bucket clear runs under its declared timeout (d4).

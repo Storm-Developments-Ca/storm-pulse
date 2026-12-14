@@ -173,11 +173,12 @@ async def test_a_park_ending_on_the_deadline_is_admitted(
 
 
 @pytest.mark.asyncio
-async def test_a_stop_while_queued_past_the_window_cancels_without_a_result(
+async def test_a_stop_while_queued_past_the_window_is_unknown(
     wire: FakeWire, monkeypatch: pytest.MonkeyPatch, clock: list[float]
 ) -> None:
     """d3 + shutdown: a job whose window closed while it queued waits for a
-    permit to finish, so a stop in that wait cancels it and sends no result."""
+    permit to finish; it already ran once, so a stop there is ``unknown``
+    (CORE-017 d5), as is the running blocker, and neither is cancelled."""
     p = park_behind_one_permit(monkeypatch, wire, clock)
 
     async def handler(progress: ProgressCallback) -> JobOutcome:
@@ -189,16 +190,20 @@ async def test_a_stop_while_queued_past_the_window_cancels_without_a_result(
         await asyncio.Event().wait()
         return JobOutcome(success=True)
 
-    p.mgr.start("req-1", "wait_for_dep", "demo", handler, retry_window_s=2)
+    p.mgr.start("req-1", "wait_for_dep", "garage", handler, retry_window_s=2)
     await p.parked.wait()
-    p.mgr.start("req-block", "blocker", "demo", blocker)
+    p.mgr.start("req-block", "blocker", "garage", blocker)
     await p.woke.wait()
     assert results(wire) == [], "finished past the window without a permit"
     await p.mgr.shutdown_all(CancelReason.SHUTDOWN)
 
-    assert results(wire) == []
-    cancelled = [e for e in wire.sent if e.type is MessageType.COMMAND_CANCELLED]
-    assert sorted(e.payload["request_id"] for e in cancelled) == ["req-1", "req-block"]
+    assert sorted(
+        (r.payload["request_id"], r.payload["outcome"]) for r in results(wire)
+    ) == [
+        ("req-1", "unknown"),
+        ("req-block", "unknown"),
+    ]
+    assert not [e for e in wire.sent if e.type is MessageType.COMMAND_CANCELLED]
     assert p.mgr.load()["running"] == 0
 
 

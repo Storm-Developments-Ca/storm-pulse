@@ -3,6 +3,8 @@ handler thunks, including the read-only live reads (get/walk)."""
 
 from __future__ import annotations
 
+import dataclasses
+
 from stormpulse.config import CommandSpec, ParamDef
 from stormpulse.garage.commands.params import (
     BUCKET_ID_PATTERN,
@@ -71,8 +73,54 @@ def _cors_rules_param(name: str, description: str) -> ParamDef:
     )
 
 
+# A queued Garage job never runs this long after its signed ``ts`` (CORE-017 d2).
+GARAGE_QUEUE_EXPIRY_S = 20
+# Never timed on a large bucket: each timeout stays a reference, uncut, until a
+# representative measured run sets its limit (d4).
+_UNCUT = frozenset(
+    {"garage_bucket_clear", "garage_walk_bucket_stats", "garage_bucket_cleanup_uploads"}
+)
+# What an unknown write reads (d4, d6): the garage_object_state param, and the
+# job's own param naming the object; a create's key name comes from its handler.
+_SETTLE_BY: dict[str, tuple[str, str | None]] = {
+    "garage_provision_customer_bucket": ("key_name", None),
+    "garage_provision_additional_key": ("key_name", None),
+    "garage_provision_account_key": ("key_name", None),
+    "garage_rotate_customer_key": ("key_name", None),
+    "garage_bucket_set_quota": ("bucket_id", "bucket_id"),
+    "garage_bucket_cors_set": ("bucket_id", "bucket_id"),
+    "garage_delete_provisioned_bucket": ("bucket_id", "bucket_id"),
+    "garage_bucket_clear": ("bucket_id", "bucket_id"),
+    "garage_bucket_cleanup_uploads": ("bucket_id", "bucket_id"),
+    "garage_set_account_key_create_bucket": ("key_id", "access_key_id"),
+    "garage_delete_key": ("key_id", "key_id"),
+    "garage_detach_account_key": ("key_id", "account_key_id"),
+    "garage_attach_account_key": ("key_id", "account_key_id"),
+    "garage_enforce_account_key_tier": ("key_id", "account_key_id"),
+    "garage_converge_account_key_rotation": ("key_id", "new_key_id"),
+    "garage_snapshot_and_reap_account_key": ("key_id", "old_key_id"),
+}
+
+
+def garage_job(name: str, spec: CommandSpec) -> CommandSpec:
+    """A Garage job spec with its CORE-017 clocks: the queue limit, ``timeout``
+    as the wall clock per attempt, and how an unknown write is read back."""
+    by = _SETTLE_BY.get(name)
+    return dataclasses.replace(
+        spec,
+        queue_expiry_s=GARAGE_QUEUE_EXPIRY_S,
+        wall_clock_s=None if name in _UNCUT else spec.timeout,
+        settle_by=("garage_object_state", *by) if by else None,
+    )
+
+
 def build_job_specs(config: GarageConfig) -> dict[str, CommandSpec]:
     """Build the orchestrated job specs, binding each handler thunk to config."""
+    return {name: garage_job(name, spec) for name, spec in _job_specs(config).items()}
+
+
+def _job_specs(config: GarageConfig) -> dict[str, CommandSpec]:
+    """Every Garage job as declared, before ``garage_job`` adds its clocks."""
     # Lazy handler imports: loaded only when a live garage integration builds
     # its specs, so a garage-less host never imports handler code. Each thunk
     # fires at dispatch, when validated params exist.
@@ -120,6 +168,10 @@ def build_job_specs(config: GarageConfig) -> dict[str, CommandSpec]:
     from stormpulse.garage.jobs.get_key_buckets import (
         GetKeyBucketsResult,
         make_get_key_buckets_handler,
+    )
+    from stormpulse.garage.jobs.object_state import (
+        ObjectStateResult,
+        make_object_state_handler,
     )
     from stormpulse.garage.jobs.provision_account_key import (
         ProvisionAccountKeyResult,
@@ -630,6 +682,32 @@ def build_job_specs(config: GarageConfig) -> dict[str, CommandSpec]:
             handler=lambda params: make_get_bucket_owners_handler(config, params),
             params={
                 "bucket_id": bucket_id_param("Bucket UUID (16 or 64-char Garage ID)"),
+            },
+        ),
+        "garage_object_state": CommandSpec(
+            group="garage",
+            command=["garage_object_state"],  # internal - JobManager
+            read_only=True,
+            timeout=30,
+            description=(
+                "Read-only: one bucket's or key's current Garage state, by "
+                "exactly one of bucket_id, key_id or key_name. Settles an "
+                "unknown outcome by reading, never retrying (CORE-017 d6). "
+                "Absent reads as present=false; a name on several keys "
+                "returns them all, flagged ambiguous."
+            ),
+            mode="job",
+            result=ObjectStateResult,
+            handler=lambda params: make_object_state_handler(config, params),
+            params={
+                "bucket_id": bucket_id_param("Bucket UUID (16 or 64-char Garage ID)"),
+                "key_id": key_id_param("Garage access key ID"),
+                "key_name": ParamDef(
+                    placeholder="key_name",
+                    default=None,
+                    pattern=KEY_NAME_PATTERN,
+                    description="Garage key name; every key carrying it is returned",
+                ),
             },
         ),
         "garage_bucket_clear": CommandSpec(

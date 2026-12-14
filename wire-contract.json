@@ -1270,6 +1270,78 @@
       "params": {},
       "result": null
     },
+    "garage_object_state": {
+      "params": {
+        "bucket_id": {
+          "max_bytes": null,
+          "pattern": "[a-f0-9]{16,64}",
+          "schema": null,
+          "secret": false,
+          "type": "string"
+        },
+        "key_id": {
+          "max_bytes": null,
+          "pattern": "[a-zA-Z0-9]+",
+          "schema": null,
+          "secret": false,
+          "type": "string"
+        },
+        "key_name": {
+          "max_bytes": null,
+          "pattern": "[a-zA-Z0-9_][a-zA-Z0-9_-]*",
+          "schema": null,
+          "secret": false,
+          "type": "string"
+        }
+      },
+      "result": {
+        "classes": {
+          "ObjectStateResult": {
+            "ambiguous": {
+              "nullable": false,
+              "required": true,
+              "type": "boolean"
+            },
+            "bucket": {
+              "nullable": true,
+              "required": true,
+              "type": "object"
+            },
+            "duration_seconds": {
+              "nullable": false,
+              "required": true,
+              "type": "number"
+            },
+            "garage_stderr": {
+              "nullable": false,
+              "required": true,
+              "type": "string"
+            },
+            "keys": {
+              "nullable": false,
+              "required": true,
+              "type": "array"
+            },
+            "kind": {
+              "nullable": false,
+              "required": true,
+              "type": "string"
+            },
+            "present": {
+              "nullable": false,
+              "required": true,
+              "type": "boolean"
+            },
+            "ref": {
+              "nullable": false,
+              "required": true,
+              "type": "string"
+            }
+          }
+        },
+        "root": "ObjectStateResult"
+      }
+    },
     "garage_provision_account_key": {
       "params": {
         "allow_create_bucket": {
@@ -2073,7 +2145,7 @@
       "result": null
     }
   },
-  "contract_digest": "sha256:44a896c83437de152bbd57aefee87ae4aed037cb5fb3c97fed0469bcc801872b",
+  "contract_digest": "sha256:f13e5698607ca1136b7740239f74d4d1bd8389353473ff07ed64d89b272d176e",
   "digest": "sha256:f497cbf7cf7e39f85ee2dd55fda1839b43d8a3125f4404d7534569e0c08e2eee",
   "digest_covers": "integrations",
   "integration_events": {
@@ -2267,7 +2339,9 @@
           "reason": {
             "enum": [
               "shutdown",
-              "operator"
+              "operator",
+              "expired_in_queue",
+              "not_started"
             ],
             "nullable": false,
             "required": true,
@@ -2421,6 +2495,7 @@
               "session_closing",
               "cancelled",
               "integration_failed",
+              "outcome_unknown",
               "admin_api_unconfigured",
               "not_configured",
               "not_found",
@@ -2491,6 +2566,23 @@
             "required": true,
             "type": "string"
           },
+          "object": {
+            "nullable": true,
+            "required": false,
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "expired",
+              "not_started",
+              "confirmed",
+              "failed",
+              "unknown"
+            ],
+            "nullable": true,
+            "required": false,
+            "type": "string"
+          },
           "request_id": {
             "nullable": false,
             "required": true,
@@ -2519,6 +2611,11 @@
           "stdout": {
             "nullable": false,
             "required": true,
+            "type": "string"
+          },
+          "step": {
+            "nullable": true,
+            "required": false,
             "type": "string"
           },
           "step_index": {
@@ -2560,10 +2657,16 @@
     },
     "command.result.ack": {
       "classes": {
-        "AckPayload": {}
+        "CommandResultAckPayload": {
+          "request_id": {
+            "nullable": false,
+            "required": true,
+            "type": "string"
+          }
+        }
       },
       "direction": "dashboard->agent",
-      "root": "AckPayload"
+      "root": "CommandResultAckPayload"
     },
     "command.sequence": {
       "classes": {
@@ -2610,6 +2713,34 @@
       "direction": "dashboard->agent",
       "root": "CommandSequencePayload"
     },
+    "command.settled": {
+      "classes": {
+        "CommandSettledPayload": {
+          "command": {
+            "nullable": false,
+            "required": true,
+            "type": "string"
+          },
+          "object": {
+            "nullable": true,
+            "required": true,
+            "type": "string"
+          },
+          "request_id": {
+            "nullable": false,
+            "required": true,
+            "type": "string"
+          },
+          "state": {
+            "nullable": true,
+            "required": true,
+            "type": "object"
+          }
+        }
+      },
+      "direction": "agent->dashboard",
+      "root": "CommandSettledPayload"
+    },
     "envelope": {
       "classes": {
         "Envelope": {
@@ -2640,6 +2771,7 @@
               "command.result",
               "command.progress",
               "command.cancelled",
+              "command.settled",
               "register",
               "log.batch",
               "events.batch",
@@ -2776,6 +2908,7 @@
             "duration_ms",
             "error",
             "failure_reason",
+            "outcome",
             "params",
             "quota_pending",
             "quota_rejected",

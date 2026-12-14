@@ -16,6 +16,7 @@ from websockets.exceptions import ConnectionClosed
 from stormpulse import events
 from stormpulse.agent import dispatch, loops, outbox
 from stormpulse.agent.integrations_runtime import discard_pending_pushes
+from stormpulse.agent.job_session import object_reader
 from stormpulse.agent.packages_push import packages_push_loop
 from stormpulse.agent.register import await_register_ok, send_register
 from stormpulse.agent.session import SessionCompatibility
@@ -129,6 +130,9 @@ async def run_with_backoff(agent: Agent) -> None:
 
         delay = await _sleep_with_jitter(agent, delay)
 
+    # A stop between sessions still cancels what runs; no socket hears it.
+    if agent.job_manager is not None:
+        await agent.job_manager.shutdown_all(CancelReason.SHUTDOWN)
     for tailer in agent.streaming_tailers:
         tailer.close()
     logger.info("Agent shutting down")
@@ -169,9 +173,14 @@ async def _run_session(
     if not agent.session_compatibility.compatible:
         logger.warning("%s", agent.session_compatibility.guidance)
 
-    agent_id = agent.config.agent.id
-    agent.job_manager = JobManager(agent_id, functools.partial(outbox.send, ws))
+    # One manager for the agent's life: started jobs outlive this socket (CORE-017 d5).
+    if agent.job_manager is None:
+        agent.job_manager = JobManager(
+            agent.config.agent.id, read_object=object_reader(agent)
+        )
+    manager = agent.job_manager
     try:
+        await manager.connect(functools.partial(outbox.send, ws), ws)
         # Batches the previous connection never acked go back to the
         # buffer front so the new session's events loop re-ships them.
         requeued = events.buffer().requeue_unacked()
@@ -202,8 +211,7 @@ async def _run_session(
                 tg.create_task(loops.log_loop(agent, ws, group_name, provider))
     finally:
         discard_pending_pushes(agent.integrations)
-        await agent.job_manager.shutdown_all()
-        agent.job_manager = None
+        await manager.disconnect()
         agent.session_compatibility = None
 
 

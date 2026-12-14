@@ -15,6 +15,7 @@ from stormpulse import events
 from stormpulse.agent import outbox
 from stormpulse.agent.acks import (
     handle_ack,
+    handle_command_result_ack,
     handle_error,
     handle_events_batch_ack,
     handle_events_batch_nack,
@@ -32,6 +33,7 @@ from stormpulse.agent.integrations_runtime import (
     discard_push,
     merge_items_into_runtime,
 )
+from stormpulse.agent.job_session import job_limits, job_target, live_manager
 from stormpulse.agent.refresh import handle_refresh
 from stormpulse.agent.signoff_guard import (
     SEALED_COMMANDS,
@@ -65,6 +67,8 @@ from stormpulse.protocol import (
 )
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from stormpulse.agent import Agent
 
 logger = logging.getLogger(__name__)
@@ -194,7 +198,9 @@ async def handle_command_request(
         await handle_refresh(agent, ws, payload.command, envelope.id, cmd_def.group)
         return
     if cmd_def is not None and cmd_def.mode == "job":
-        await dispatch_long_running(agent, ws, envelope.id, payload, cmd_def)
+        await dispatch_long_running(
+            agent, ws, envelope.id, payload, cmd_def, signed_ts=envelope.ts
+        )
         return
 
     result = await _run_subprocess_command(agent, payload, envelope.id)
@@ -318,9 +324,10 @@ def post_success_hook(
     params: Mapping[str, Any],
 ) -> Callable[[], Awaitable[None]] | None:
     """Build the after-success callback (targeted re-read, merge, push) for a mutating
-    integration command, or ``None``. Owner resolves via group == id (CORE-005 d11/12)."""
+    integration command, or ``None``. Owner resolves via group == id (CORE-005 d11/12).
+    The push belongs to the session that dispatched it, never a later one."""
     runtime = agent.integrations.get(cmd_def.group)
-    manager = agent.job_manager
+    epoch = agent.job_manager.link.epoch if agent.job_manager is not None else None
     if runtime is None or runtime.status != STATUS_LIVE:
         return None
     read_affected = runtime.descriptor.read_affected
@@ -333,7 +340,7 @@ def post_success_hook(
 
     # Each await can resume under a replaced or closing session, so every hop re-fences.
     async def refresh_and_push() -> None:
-        if manager is None or manager.closing or agent.job_manager is not manager:
+        if live_manager(agent, epoch) is None:
             return
         # The snapshot only plans WHICH items to re-read; the merge below reads
         # the CURRENT runtime.state, so a concurrent writer's change is never lost.
@@ -341,18 +348,15 @@ def post_success_hook(
         if state is None:
             return
         items = await asyncio.to_thread(read_affected, runtime.config, state, params)
-        if manager.closing or agent.job_manager is not manager:
+        if live_manager(agent, epoch) is None:
             return
         # Nothing read back (new-resource op, alias-only op, a delete's 404):
         # nothing to push; the periodic walk reflects it.
         if not items or not merge_items_into_runtime(runtime, items):
             return
         envelope = await build_metrics_envelope(agent)
-        if (
-            manager.closing
-            or agent.job_manager is not manager
-            or not await manager.send_now(envelope)
-        ):
+        manager = live_manager(agent, epoch)
+        if manager is None or not await manager.link.send_now(envelope):
             discard_push(agent.integrations, envelope.id)
             return
         logger.info("Sent post-mutation metrics push for %s", command)
@@ -373,12 +377,17 @@ async def dispatch_long_running(
     request_id: str,
     payload: CommandRequestPayload,
     cmd_def: CommandSpec,
+    *,
+    signed_ts: datetime,
 ) -> None:
     """Hand a long-running command off to the JobManager. Every refusal here is a
     terminal result (CORE-011 d7); a duplicate id is an ``error``, its first
-    request still live, so no result may resolve it."""
-    if agent.job_manager is None:
-        logger.error("Cannot dispatch %r: no active JobManager", payload.command)
+    request still live, so no result may resolve it. ``signed_ts`` starts the
+    job's queue limit (CORE-017 d2). A frame from a stale session is refused."""
+    manager = agent.job_manager
+    manager = live_manager(agent, manager.link.epoch_of(ws) if manager else None)
+    if manager is None:
+        logger.warning("Cannot dispatch %r: no live session", payload.command)
         failure = CommandResultPayload.failed(
             request_id,
             payload.command,
@@ -389,19 +398,19 @@ async def dispatch_long_running(
         await outbox.send(ws, make(agent.config.agent.id, failure))
         return
 
+    async def refuse(reason: FailureReason, stderr: str) -> None:
+        """A terminal refusal, held and resent until acked like any answer."""
+        failure = CommandResultPayload.failed(
+            request_id, payload.command, cmd_def.group, reason, stderr
+        )
+        await manager.link.answer(request_id, make(agent.config.agent.id, failure))
+
     # Same regex-param-validation as the subprocess path; closes the dispatch asymmetry.
     try:
         validated_params = validate_params(cmd_def, payload.params or {})
     except ParamValidationError as exc:
         logger.warning("Param validation failed for %s: %s", request_id, exc)
-        failure = CommandResultPayload.failed(
-            request_id,
-            payload.command,
-            cmd_def.group,
-            FailureReason.VALIDATION_FAILED,
-            str(exc),
-        )
-        await agent.job_manager.send_now(make(agent.config.agent.id, failure))
+        await refuse(FailureReason.VALIDATION_FAILED, str(exc))
         return
 
     # The handler rides on the spec (single source); the thunk fires here with
@@ -414,26 +423,20 @@ async def dispatch_long_running(
             "Command %r is marked long_running but no handler is registered",
             payload.command,
         )
-        failure = CommandResultPayload.failed(
-            request_id,
-            payload.command,
-            cmd_def.group,
-            FailureReason.OS_ERROR,
-            f"No long-running handler for {payload.command!r}",
-        )
-        await agent.job_manager.send_now(make(agent.config.agent.id, failure))
+        stderr = f"No long-running handler for {payload.command!r}"
+        await refuse(FailureReason.OS_ERROR, stderr)
         return
 
     # Quota admission ceiling: metrics ticks re-dispatch the same set_quota every
     # ~5s, so past one wave the JobManager sheds them as agent_overloaded instead
     # of queueing without bound. A rejection runs no handler and mutates nothing.
-    if agent.job_manager.should_shed_quota(payload.command):
+    if manager.should_shed_quota(payload.command):
         logger.warning(
             "Shedding %r (request %s): quota admission ceiling reached",
             payload.command,
             request_id,
         )
-        await agent.job_manager.reject_quota_overloaded(
+        await manager.reject_quota_overloaded(
             request_id,
             payload.command,
             cmd_def.group,
@@ -445,7 +448,7 @@ async def dispatch_long_running(
     # The handler (above) closed over the full params; the JobManager copy is only
     # event/log context, so secret-flagged params are dropped before it ever sees them.
     try:
-        agent.job_manager.start(
+        manager.start(
             request_id,
             payload.command,
             cmd_def.group,
@@ -453,6 +456,8 @@ async def dispatch_long_running(
             on_success=on_success,
             params=non_secret_params(cmd_def, validated_params),
             retry_window_s=cmd_def.retry_window_s,
+            limits=job_limits(cmd_def, signed_ts),
+            target=job_target(cmd_def, validated_params),
         )
     except JobManagerClosing:
         # `start` is the one admission gate; a closed manager still sends.
@@ -462,14 +467,7 @@ async def dispatch_long_running(
             request_id,
             FailureReason.SESSION_CLOSING,
         )
-        failure = CommandResultPayload.failed(
-            request_id,
-            payload.command,
-            cmd_def.group,
-            FailureReason.SESSION_CLOSING,
-            _SESSION_CLOSING,
-        )
-        await agent.job_manager.send_now(make(agent.config.agent.id, failure))
+        await refuse(FailureReason.SESSION_CLOSING, _SESSION_CLOSING)
     except ValueError:
         raise ProtocolError(
             f"Duplicate request {request_id}",
@@ -606,6 +604,7 @@ HANDLERS: Mapping[MessageType, Handler] = {
     # a late duplicate is an ack.
     MessageType.REGISTER_OK: handle_ack,
     MessageType.METRICS_ACK: handle_metrics_ack,
+    MessageType.COMMAND_RESULT_ACK: handle_command_result_ack,
     MessageType.ERROR: handle_error,
     MessageType.COMMAND_REQUEST: handle_command_request,
     MessageType.COMMAND_SEQUENCE: handle_command_sequence,

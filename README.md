@@ -5,11 +5,11 @@
 [![CI](https://git.stormdevelopments.ca/official-public/storm-pulse/actions/workflows/test.yml/badge.svg)](https://git.stormdevelopments.ca/official-public/storm-pulse/actions)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](https://git.stormdevelopments.ca/official-public/storm-pulse/src/branch/main/LICENSE)
 [![Typed: mypy strict](https://img.shields.io/badge/mypy-strict-blue.svg)](https://mypy-lang.org/)
-![83 runtime files](https://img.shields.io/badge/runtime_files-83-blue.svg)
+![88 runtime files](https://img.shields.io/badge/runtime_files-88-blue.svg)
 ![50 CLI and setup files](https://img.shields.io/badge/CLI_and_setup_files-50-blue.svg)
 ![4 integrations](https://img.shields.io/badge/integrations-4-blue.svg)
-![78 integration files](https://img.shields.io/badge/integration_files-78-blue.svg)
-![22 fitness functions](https://img.shields.io/badge/fitness_functions-22-blue.svg)
+![79 integration files](https://img.shields.io/badge/integration_files-79-blue.svg)
+![23 fitness functions](https://img.shields.io/badge/fitness_functions-23-blue.svg)
 ![3 dependencies](https://img.shields.io/badge/dependencies-3-blue.svg)
 
 The rootless fleet agent. It mostly observes, and drives rootless Docker. It

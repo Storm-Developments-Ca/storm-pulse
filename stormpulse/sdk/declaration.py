@@ -99,8 +99,9 @@ class SdkJobOutcome:
 
 
 class SdkProgress(Protocol):
-    """Progress reporter a job handler is called with. The first call must use
-    ``stage="starting"`` with ``current=0``. ``bytes_freed`` is keyword-only for
+    """Progress reporter a job handler is called with. The host opens each attempt
+    with ``"starting"``; a handler may send its own, which goes out as ``"running"``
+    (CORE-017 d3). ``bytes_freed`` is keyword-only for
     space-reclaiming jobs; the byte-moving ``transfer`` channel is deferred until
     an external consumer needs it (no v1 consumer moves bytes through a job)."""
 

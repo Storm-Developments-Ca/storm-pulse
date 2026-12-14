@@ -93,6 +93,8 @@ CommandMode = Literal["subprocess", "job", "refresh"]
 _SUBPROCESS: CommandMode = "subprocess"
 # The agent's cap on a job's retry window (CORE-012 d3).
 RETRY_WINDOW_MAX_S = 600
+# A field the host sets and the SDK never declares (its parity test reads this).
+HOST_ONLY = {"host_only": True}
 
 # A "job" command's lazy handler thunk: validated runtime params -> JobHandler,
 # or None when unservable on this host. Typed loosely: the concrete types live in
@@ -131,7 +133,17 @@ class CommandSpec:
     retry_window_s: int | None = None
     # Set only by the external translator: asked before each new execution, it
     # returns why the current grant refuses it, or None (CORE-007 D3).
-    authorize: Callable[[], str | None] | None = None
+    authorize: Callable[[], str | None] | None = dataclasses.field(
+        default=None, metadata=HOST_ONLY
+    )
+    # CORE-017, set where a group builds its job specs: queue limit (d2), wall clock
+    # per attempt (d4), and the read settling an unknown (d6): (read command, its
+    # param, this job's param naming the object, None when the handler names it).
+    queue_expiry_s: int | None = dataclasses.field(default=None, metadata=HOST_ONLY)
+    wall_clock_s: int | None = dataclasses.field(default=None, metadata=HOST_ONLY)
+    settle_by: tuple[str, str, str | None] | None = dataclasses.field(
+        default=None, metadata=HOST_ONLY
+    )
 
     def __post_init__(self) -> None:
         if self.mode == "job":

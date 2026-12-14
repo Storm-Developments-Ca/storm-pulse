@@ -50,7 +50,7 @@ async def test_progress_envelope_carries_the_structured_transfer_fields(
     mgr.start("req-1", "rclone_migrate", "buckets", handler)
     await asyncio.gather(*mgr._jobs.values(), return_exceptions=True)
 
-    payload = wire.sent[0].payload
+    payload = wire.sent[1].payload  # after the manager's "starting"
     # Flat on the wire, exactly as the Protocol Specification declares them.
     assert payload["rate_bytes_per_sec"] == 1024
     assert payload["eta_seconds"] == 30
@@ -101,15 +101,11 @@ async def test_job_emits_progress_then_terminal_result(wire: FakeWire) -> None:
     await asyncio.gather(*mgr._jobs.values(), return_exceptions=True)
 
     types = [e.type for e in wire.sent]
-    assert types == [
-        MessageType.COMMAND_PROGRESS,
-        MessageType.COMMAND_PROGRESS,
-        MessageType.COMMAND_PROGRESS,
-        MessageType.COMMAND_RESULT,
-    ]
-    first = wire.sent[0].payload
-    assert first["stage"] == "starting"
-    assert first["request_id"] == "req-1"
+    assert types == [MessageType.COMMAND_PROGRESS] * 4 + [MessageType.COMMAND_RESULT]
+    # The manager opens the attempt; the handler's own "starting" goes out as running.
+    stages = [e.payload["stage"] for e in wire.sent[:-1]]
+    assert stages == ["starting", "running", "running", "running"]
+    assert wire.sent[0].payload["request_id"] == "req-1"
     terminal = wire.sent[-1].payload
     assert terminal["success"] is True
     assert terminal["stdout"] == "ok"
@@ -289,7 +285,7 @@ async def test_a_handler_that_parsed_an_upstream_code_keeps_it(wire: FakeWire) -
 
     mgr.start("x", "rclone_migrate", "rclone", exited)
     await asyncio.gather(*mgr._jobs.values(), return_exceptions=True)
-    (sent,) = wire.sent
+    (sent,) = [e for e in wire.sent if e.type is MessageType.COMMAND_RESULT]
     assert sent.payload["failure_reason"] == "rclone_error"
     assert sent.payload["error"]["upstream_code"] == "42"
 
@@ -314,7 +310,7 @@ async def test_send_now_puts_envelope_on_wire(wire: FakeWire) -> None:
         duration_ms=0,
         failure_reason=FailureReason.OS_ERROR,
     )
-    await mgr.send_now(make("agent-1", payload))
+    await mgr.link.send_now(make("agent-1", payload))
     assert len(wire.sent) == 1
     assert wire.sent[0].type == MessageType.COMMAND_RESULT
 
@@ -338,7 +334,7 @@ async def test_send_now_swallows_send_errors(wire: FakeWire) -> None:
         failure_reason=FailureReason.OS_ERROR,
     )
     # Should not raise
-    await mgr.send_now(make("agent-1", payload))
+    await mgr.link.send_now(make("agent-1", payload))
     assert wire.sent == []
 
 
@@ -457,13 +453,13 @@ async def _quick(progress: ProgressCallback) -> JobOutcome:
 
 
 @pytest.mark.asyncio
-async def test_a_graceful_stop_sends_one_command_cancelled_per_in_flight_job(
+async def test_a_graceful_stop_answers_each_unanswered_job_by_whether_it_started(
     wire: FakeWire,
 ) -> None:
-    """A running job and one parked on the semaphore each get the frame, after
-    their cancel settled so nothing of theirs follows it; a job that already
-    sent its result gets none. Without a reason (the socket is gone) the
-    existing test above holds: nothing is sent."""
+    """A parked job never ran: ``command.cancelled``. A running one may have
+    changed something: an ``unknown`` result (CORE-017 d5). Both go out after
+    their cancel settled; a job that already sent its result gets nothing.
+    Without a reason the existing test above holds: nothing is sent."""
     from stormpulse.protocol import CancelReason
 
     order: list[str] = []
@@ -488,19 +484,21 @@ async def test_a_graceful_stop_sends_one_command_cancelled_per_in_flight_job(
 
     cancelled = [e for e in wire.sent if e.type is MessageType.COMMAND_CANCELLED]
     assert [e.payload for e in cancelled] == [
-        {
-            "request_id": "req-run",
-            "command": "garage_bucket_clear",
-            "reason": "shutdown",
-        },
         {"request_id": "req-parked", "command": "rclone_migrate", "reason": "shutdown"},
     ]
+    results = [e.payload for e in wire.sent if e.type is MessageType.COMMAND_RESULT]
+    assert [(r["request_id"], r["outcome"]) for r in results] == [
+        ("req-done", "confirmed"),
+        ("req-run", "unknown"),
+    ]
+    assert results[1]["success"] is False
+    assert results[1]["failure_reason"] == "outcome_unknown"
     # The parked job never ran, so one "cancelled"; both frames go out after it.
-    assert order == [
+    assert [o for o in order if o != "sent:command.progress"] == [
         "sent:command.result",
         "cancelled",
         "sent:command.cancelled",
-        "sent:command.cancelled",
+        "sent:command.result",
     ]
     assert mgr.active_count() == 0
 
@@ -528,5 +526,5 @@ async def test_a_graceful_stop_survives_a_socket_that_dies_mid_fan_out(
 
     await mgr.shutdown_all(CancelReason.SHUTDOWN)
 
-    assert wire.sent == []
+    assert [e.type for e in wire.sent] == [MessageType.COMMAND_PROGRESS]
     assert mgr.active_count() == 0

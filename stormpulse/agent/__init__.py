@@ -85,8 +85,8 @@ class Agent:
         # Outlives a session: a reconnect neither repeats a failure event nor forgets one.
         self.log_watch = LogGroupWatch()
         self.unknown_log_acks = UnknownAcks()
-        # One JobManager per active connection. Recreated on reconnect;
-        # jobs do not survive across connections.
+        # Built at the first session and kept for the agent's life: a started
+        # job outlives its socket (CORE-017 d5).
         self.job_manager: JobManager | None = None
         self.session_compatibility: SessionCompatibility | None = None
 

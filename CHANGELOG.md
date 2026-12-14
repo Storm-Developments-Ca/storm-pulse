@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Every Garage job ends in a known outcome (ADR CORE-017).** A result now
+  says how its job ended in `outcome`: `confirmed`, `failed` or `unknown`.
+  A Garage job still queued 20 s after its signed timestamp never runs and is
+  answered `command.cancelled` reason `expired_in_queue`. The agent sends
+  `starting` itself on every attempt. A Garage write past its timeout (bucket
+  clear excepted) is answered `outcome_unknown` with the object and step it
+  reached, then `command.settled` with what Garage holds (a lost key create is
+  read by the name it asked for). A disconnect no longer cancels a started
+  job: a queued one is answered `not_started`, and every terminal answer is
+  held in memory (50, 5 minutes) and resent until a `command.result.ack`
+  names its `request_id`. `register.in_flight` lists started jobs still
+  running. A new read-only command, `garage_object_state`, reads one bucket or
+  key, by id or key name. This moves the contract digest: update the control
+  plane first, then the agents.
+
 - **The agent reports a node's installed snaps.** A new agent-sent message,
   `inventory.snaps`, carries every installed snap as `{name, version}` from
   `snap list`. It is sent at session start, then whenever the list differs

@@ -1281,26 +1281,27 @@ async def test_job_before_any_session_is_a_terminal_session_closing_result(
 async def test_job_refused_by_a_closing_manager_is_a_terminal_result(
     agent: Agent,
 ) -> None:
-    """``start`` is the one admission gate: a manager that closed admission
-    answers with a ``session_closing`` result through its own send (d7)."""
+    """A closing manager fails the session fence: the request is answered
+    ``session_closing`` on its own socket, never dropped, never started (d7)."""
     agent.registry["some_job"] = _job_spec(asyncio.Event())
     sent: list[Any] = []
 
     async def send(env: Any) -> None:
         sent.append(env)
 
-    manager = JobManager(AGENT_ID, send)
+    ws = AsyncMock()
+    manager = JobManager(AGENT_ID, send, socket=ws)
     await manager.shutdown_all(CancelReason.SHUTDOWN)
     assert manager.closing and sent == []
     agent.job_manager = manager
-    ws = AsyncMock()
     await dispatch.dispatch_message(agent, ws, _job_request("while-closing"))
-    ws.send.assert_not_called()
-    assert [env.type for env in sent] == [MessageType.COMMAND_RESULT]
-    assert sent[0].payload["success"] is False
-    assert sent[0].payload["failure_reason"] == "session_closing"
-    assert sent[0].payload["stderr"].endswith("Retry after the agent reconnects.")
-    echo = {k: sent[0].payload[k] for k in ("request_id", "command", "group")}
+    assert sent == []
+    reply = json.loads(ws.send.call_args.args[0])
+    assert reply["type"] == "command.result"
+    assert reply["payload"]["success"] is False
+    assert reply["payload"]["failure_reason"] == "session_closing"
+    assert reply["payload"]["stderr"].endswith("Retry after the agent reconnects.")
+    echo = {k: reply["payload"][k] for k in ("request_id", "command", "group")}
     assert echo == {"request_id": "while-closing", "command": "some_job", "group": "g"}
     assert not manager.is_running("while-closing")
 
@@ -1318,9 +1319,9 @@ async def test_duplicate_request_is_an_error_and_the_first_job_keeps_running(
     async def send(env: Any) -> None:
         sent.append(env)
 
-    manager = JobManager(AGENT_ID, send)
-    agent.job_manager = manager
     ws = AsyncMock()
+    manager = JobManager(AGENT_ID, send, socket=ws)
+    agent.job_manager = manager
     frames = [
         signed(
             envelope(
@@ -1356,10 +1357,11 @@ async def test_a_job_s_retry_window_reaches_the_manager(agent: Agent) -> None:
     dispatch is the hop between them, so dropping it here disables every retry."""
     unblock = asyncio.Event()
     agent.registry["some_job"] = replace(_job_spec(unblock), retry_window_s=45)
-    manager = JobManager(AGENT_ID, AsyncMock())
+    ws = AsyncMock()
+    manager = JobManager(AGENT_ID, AsyncMock(), socket=ws)
     agent.job_manager = manager
     with patch.object(manager, "start", wraps=manager.start) as start:
-        await dispatch.dispatch_message(agent, AsyncMock(), _job_request("windowed"))
+        await dispatch.dispatch_message(agent, ws, _job_request("windowed"))
     assert start.call_args.kwargs["retry_window_s"] == 45
     unblock.set()
     await asyncio.gather(*manager._jobs.values(), return_exceptions=True)

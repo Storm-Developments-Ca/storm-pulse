@@ -275,12 +275,17 @@ def test_sdk_param_def_mirrors_param_def_field_for_field() -> None:
 def test_sdk_command_spec_mirrors_command_spec_field_for_field() -> None:
     # Names, order and defaults; ``handler`` and ``params`` carry the SDK's own
     # types by design. A field added to one spec fails here until the other follows.
-    # ``authorize`` is host-only: the translator sets it, an adapter never declares it.
+
+    # Host-only, marked on the field: the translator sets ``authorize``, a group's
+    # builder the CORE-017 clocks. The set is pinned so a mark cannot drift in.
+    host_only = {f.name for f in fields(CommandSpec) if f.metadata.get("host_only")}
+    assert host_only == {"authorize", "queue_expiry_s", "wall_clock_s", "settle_by"}
+
     def shape(cls: type) -> list[tuple[str, object]]:
-        return [(f.name, f.default) for f in fields(cls) if f.name != "authorize"]
+        return [(f.name, f.default) for f in fields(cls) if f.name not in host_only]
 
     assert shape(SdkCommandSpec) == shape(CommandSpec)
-    assert "authorize" not in {f.name for f in fields(SdkCommandSpec)}
+    assert not host_only & {f.name for f in fields(SdkCommandSpec)}
 
 
 # ---------------------------------------------------------------------------

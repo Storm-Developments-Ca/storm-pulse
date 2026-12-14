@@ -327,7 +327,7 @@ def test_make_resolves_the_catalogue_type_from_the_payload_class(
 
 
 def test_make_refuses_an_inbound_only_payload() -> None:
-    """``AckPayload`` rides under three inbound types, so there is no outbound
+    """``AckPayload`` rides under two inbound types, so there is no outbound
     row to resolve: a caller handing one to ``make`` has the direction wrong."""
     with pytest.raises(TypeError, match="AckPayload is not an outbound payload"):
         make("test-01", AckPayload())

@@ -115,7 +115,7 @@ async def test_an_adapter_word_on_a_success_is_no_error_and_the_result_still_shi
     mgr.start("req-1", "ext_job", "ext", handler)
     await asyncio.gather(*mgr._jobs.values(), return_exceptions=True)
 
-    (result,) = sent
+    (result,) = [e for e in sent if e.type.value != "command.progress"]
     assert result.type.value == "command.result"
     assert result.payload["success"] is True
     assert result.payload["error"] is None

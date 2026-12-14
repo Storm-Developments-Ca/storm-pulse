@@ -37,7 +37,7 @@ from stormpulse.protocol.reasons import CancelReason
 def test_messages_section_lists_the_envelope_and_every_catalogued_type() -> None:
     messages = wire_contract_messages()
     assert set(messages) == {ENVELOPE_ENTRY} | {t.value for t in MessageType}
-    assert len(messages) == len(MESSAGES) + 1 == 23
+    assert len(messages) == len(MESSAGES) + 1 == 24
 
 
 def test_envelope_entry_is_walked_from_the_class_as_to_dict_writes_it() -> None:
@@ -73,7 +73,7 @@ def test_messages_entry_carries_direction_root_and_typed_classes() -> None:
     assert messages["command.request"]["direction"] == "dashboard->agent"
     # Empty acks each repeat AckPayload's classes: an entry reads on its own.
     acks = [t.value for t, spec in MESSAGES.items() if spec.payload is AckPayload]
-    assert len(acks) == 3
+    assert len(acks) == 2
     assert "register.ok" not in acks
     for name in acks:
         assert messages[name]["classes"] == dataclass_wire_types(AckPayload)
@@ -446,7 +446,7 @@ def test_fitness_names_every_message_when_the_file_predates_the_section(
     artifact["schema"] = 2
     violations = check_with(artifact)
     undeclared = [v for v in violations if "is catalogued but not declared" in v]
-    assert len(undeclared) == len(wire_contract_messages()) == 23
+    assert len(undeclared) == len(wire_contract_messages()) == 24
 
 
 def test_fitness_reports_a_hand_broken_messages_section_instead_of_crashing(

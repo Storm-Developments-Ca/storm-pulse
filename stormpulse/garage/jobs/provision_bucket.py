@@ -17,7 +17,12 @@ from typing import Any
 from stormpulse.commands.jobs import JobHandler, JobOutcome, ProgressCallback
 from stormpulse.garage import admin_api
 from stormpulse.garage.config import GarageConfig
-from stormpulse.garage.jobs import RollbackStatus
+from stormpulse.garage.jobs import (
+    RollbackStatus,
+    create_key_miss,
+    final_reason,
+    key_left_by_name,
+)
 from stormpulse.protocol import FailureReason
 
 logger = logging.getLogger(__name__)
@@ -117,7 +122,14 @@ async def run_provision_customer_bucket(
         )
 
     # ---- Step 1: CreateKey (admin) ----
-    await progress("starting", 0, _TOTAL_STEPS, "Creating admin key")
+    await progress(
+        "starting",
+        0,
+        _TOTAL_STEPS,
+        "Creating admin key",
+        object=key_name_admin,
+        step="admin_key_create",
+    )
     info, err = await asyncio.to_thread(
         admin_api.create_key,
         admin_url=admin_url,
@@ -125,15 +137,18 @@ async def run_provision_customer_bucket(
         name=key_name_admin,
     )
     if info is None:
+        miss = create_key_miss(
+            err, key_name_admin, FailureReason.ADMIN_KEY_CREATE_FAILED
+        )
         return _failure(
-            failure_reason=FailureReason.ADMIN_KEY_CREATE_FAILED,
+            failure_reason=miss.reason,
             step_failed="admin_key_create",
             step_completed=None,
             bucket_uuid=None,
             stderr=err,
             started_at=started_at,
-            rollback_status=RollbackStatus.NOT_REQUIRED,
-            extras_extra={},
+            rollback_status=miss.rollback_status,
+            extras_extra=miss.extras(),
         )
     admin_key_id = info.get("accessKeyId") or ""
     if not admin_key_id:
@@ -145,11 +160,7 @@ async def run_provision_customer_bucket(
             stderr="CreateKey response missing accessKeyId",
             started_at=started_at,
             rollback_status=RollbackStatus.PARTIAL,
-            extras_extra={
-                "manual_cleanup_required": [
-                    {"type": "key_unknown_id", "name": key_name_admin},
-                ],
-            },
+            extras_extra={"manual_cleanup_required": key_left_by_name(key_name_admin)},
         )
     admin = _AdminKey(
         key_id=admin_key_id,
@@ -262,17 +273,12 @@ def _failure(
         "duration_seconds": _elapsed(started_at),
     }
     extras.update(extras_extra)
-    final_reason = (
-        FailureReason.ROLLBACK_FAILED
-        if rollback_status == RollbackStatus.PARTIAL
-        else failure_reason
-    )
     return JobOutcome(
         success=False,
         exit_code=-1,
         stdout="",
         stderr=stderr,
-        failure_reason=final_reason,
+        failure_reason=final_reason(failure_reason, rollback_status),
         extras=extras,
     )
 

@@ -151,7 +151,7 @@ def _make_agent(config: Config, store: NonceStore, shutdown: asyncio.Event) -> A
 
 
 def _stub_job_spec(started: asyncio.Event) -> CommandSpec:
-    """A job that reports it is running, sets ``started`` and parks for a minute."""
+    """A Garage job that reports it is running, sets ``started`` and parks for a minute."""
 
     async def stub_job(progress: ProgressCallback) -> JobOutcome:
         await progress("starting", 0, None, "")
@@ -160,7 +160,7 @@ def _stub_job_spec(started: asyncio.Event) -> CommandSpec:
         return JobOutcome(success=True)
 
     return CommandSpec(
-        group="test",
+        group="garage",
         command=["stub_job"],
         timeout=5,
         mode="job",
@@ -679,13 +679,13 @@ async def test_shutdown_during_backoff(tmp_path: Path, free_port: int) -> None:
 
 
 @pytest.mark.asyncio
-async def test_graceful_stop_sends_command_cancelled_before_the_socket_closes(
+async def test_graceful_stop_answers_a_started_job_unknown_before_the_socket_closes(
     tmp_path: Path, free_port: int
 ) -> None:
     """A SIGTERM (``shutdown.set()``, what the signal handler does) with one
-    stub job running: one ``command.cancelled`` naming the request reaches the
-    control plane over the still-open socket, then the close; no
-    ``command.result`` for that id (CORE-011 d9)."""
+    stub job running: it may have changed something, so one ``unknown`` result
+    naming the request reaches the control plane over the still-open socket,
+    then the close; never ``command.cancelled`` (CORE-017 d5)."""
     config = build_config(tmp_path, free_port)
     store = NonceStore(tmp_path / "nonces.db")
     shutdown = asyncio.Event()
@@ -721,11 +721,12 @@ async def test_graceful_stop_sends_command_cancelled_before_the_socket_closes(
 
     store.close()
 
-    cancelled = [f for f in frames if f["type"] == "command.cancelled"]
-    assert [f["payload"] for f in cancelled] == [
-        {"request_id": request.id, "command": "stub_job", "reason": "shutdown"}
-    ]
-    assert [f for f in frames if f["type"] == "command.result"] == []
+    results = [f["payload"] for f in frames if f["type"] == "command.result"]
+    assert [
+        (r["request_id"], r["success"], r["failure_reason"], r["outcome"])
+        for r in results
+    ] == [(request.id, False, "outcome_unknown", "unknown")]
+    assert [f for f in frames if f["type"] == "command.cancelled"] == []
 
 
 @pytest.mark.asyncio

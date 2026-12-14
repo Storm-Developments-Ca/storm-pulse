@@ -85,9 +85,9 @@ async def send_register(agent: Agent, ws: ClientConnection, url: str) -> str:
             Component("stormpulse", __version__, ""),
             *integration_components(agent.integrations),
         ],
-        # [] by construction: the session's JobManager is built after this frame
-        # and dies with the socket (reconnect.py). Ids ride here once jobs outlive one.
-        in_flight=[],
+        # Started jobs still running from an earlier socket: the control plane
+        # reads none of these objects until a later register omits it (CORE-017 d6).
+        in_flight=agent.job_manager.in_flight() if agent.job_manager else [],
     )
     await outbox.send(ws, register)
     logger.info("Sent register (v%s)", __version__)

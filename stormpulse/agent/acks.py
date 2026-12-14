@@ -116,6 +116,19 @@ async def handle_metrics_ack(
         logger.debug("metrics.ack for unknown push_id %s", ack.push_id)
 
 
+async def handle_command_result_ack(
+    agent: Agent, _ws: ClientConnection, envelope: Envelope
+) -> None:
+    """Release a stored terminal answer from the resend list (CORE-017 d5). An
+    ack naming no request (a control plane before CORE-017) releases nothing."""
+    request_id = envelope.payload.get("request_id")
+    if not isinstance(request_id, str) or agent.job_manager is None:
+        logger.debug("command.result.ack names no request")
+        return
+    if not agent.job_manager.link.acknowledge(request_id):
+        logger.debug("command.result.ack for unknown request %s", request_id)
+
+
 async def handle_ack(_agent: Agent, _ws: ClientConnection, envelope: Envelope) -> None:
     """A dashboard ack: received, logged at debug, never acted on."""
     logger.debug("Received %s (%s)", envelope.type.value, envelope.id)

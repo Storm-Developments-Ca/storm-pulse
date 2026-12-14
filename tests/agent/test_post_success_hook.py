@@ -298,3 +298,40 @@ async def test_old_refresh_cannot_publish_through_replacement_session(
     if switch_after == 'read':
         state = get_garage_state(ag)
         assert isinstance(state, GarageState) and state.buckets[0].size_bytes == 0
+
+
+@pytest.mark.asyncio
+async def test_old_refresh_cannot_publish_through_the_same_manager_reconnected(
+    agent_with_garage: Callable[..., Agent],
+) -> None:
+    """The manager outlives the socket (CORE-017 d5), so the fence is the session
+    epoch: a refresh from before a reconnect pushes nothing on the new socket."""
+    from unittest.mock import AsyncMock
+
+    ag = agent_with_garage()
+    set_garage_state(ag, _state_with(make_garage_bucket(_ID_A, size_bytes=0)))
+    old_send, new_send = AsyncMock(), AsyncMock()
+    manager = JobManager(ag.config.agent.id, old_send, socket=object())
+    ag.job_manager = manager
+    hook = post_success_hook(
+        ag, _garage_cmd(), "garage_bucket_clear", {"bucket_id": _ID_A}
+    )
+    assert hook is not None
+    calls = 0
+
+    async def thread_hop(_function, *_args):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            await manager.disconnect()
+            await manager.connect(new_send, object())
+        return (
+            [make_garage_bucket(_ID_A, size_bytes=42)] if calls == 1 else FAKE_METRICS
+        )
+
+    with patch("asyncio.to_thread", side_effect=thread_hop):
+        await hook()
+    assert calls == 2
+    new_send.assert_not_called()
+    old_send.assert_not_called()
+    assert ag.integrations["garage"].pending_pushes == {}

@@ -1,10 +1,9 @@
-"""Fitness harness: Functions 2-22, never fail-fast; baseline.txt suppresses by match.
-
+"""Fitness harness: Functions 2-23, never fail-fast; baseline.txt suppresses by match.
 CORE-001 defines 1-4 (1 is ``lint-imports``), CORE-005 5-6, CORE-007 7-8, CORE-008 9;
 10-11 guard what readers are told; 12 CI runs `make check`; 13-14 the seal and the
 signing key; 15 one JSON encoder; 16 every event declared; 17 no faked host identity;
-18 cursors; 19 the grant fence; 20 per-step reseal; 21 SDK fields; 22 one outbox.
-"""
+18 cursors; 19 grant fence; 20 per-step reseal; 21 SDK fields; 22 one outbox; 23 no
+secret at rest."""
 
 from __future__ import annotations
 
@@ -28,6 +27,7 @@ from fitness.one_encoder import check_one_encoder
 from fitness.one_outbox import check_one_outbox
 from fitness.private_imports import check_private_imports
 from fitness.sdk_translation import check_sdk_translation
+from fitness.secrets_at_rest import check_secrets_at_rest
 from fitness.self_contained_docs import check_self_contained_docs
 from fitness.shell_hatches import check_shell_hatches_sealed
 from fitness.wire_contract import check_wire_contract
@@ -93,6 +93,7 @@ def main() -> int:
             check_sdk_translation,
         ),
         ("Function 22 - one owner for outbound frames", check_one_outbox),
+        ("Function 23 - secrets never at rest", check_secrets_at_rest),
     ]:
         violations = check()
         seen.update(violations)

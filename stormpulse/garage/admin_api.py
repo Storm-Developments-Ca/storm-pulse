@@ -20,6 +20,8 @@ from stormpulse import events
 
 _TIMEOUT_SECONDS = 15.0
 _FULL_BUCKET_ID_LEN = 64
+# Leads the error of a request whose answer never came (``is_timed_out``).
+_TIMED_OUT = "timed out: "
 # Why a ``fetch`` came back empty: a closed set, safe to show and to send.
 FetchFailure = Literal["timeout", "unreachable", "forbidden", "http_error"]
 
@@ -393,6 +395,11 @@ def cleanup_incomplete_uploads(
     return int(data["uploadsDeleted"]), ""
 
 
+def is_timed_out(err: str) -> bool:
+    """Whether a call's error is a timeout: it may have changed Garage (CORE-017 d4)."""
+    return err.startswith(_TIMED_OUT)
+
+
 def is_not_found(err: str) -> bool:
     """Recognize 404, not found, NoSuchBucket, or NoSuchKey error strings.
 
@@ -688,9 +695,10 @@ def _request(
     body: bytes | None = None,
 ) -> tuple[int | None, str]:
     """Issue one admin-API request. Returns ``(status, body)`` or ``(None, err)``
-    when the endpoint can't be reached."""
-    status, text, _ = _exchange(admin_url, method, path, headers, body)
-    return status, text
+    when the endpoint can't be reached; a timed-out ``err`` is marked for
+    :func:`is_timed_out`, since the request may still have landed."""
+    status, text, timed_out = _exchange(admin_url, method, path, headers, body)
+    return status, f"{_TIMED_OUT}{text}" if timed_out else text
 
 
 def _exchange(

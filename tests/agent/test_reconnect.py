@@ -227,7 +227,9 @@ async def test_session_starts_the_loops_after_a_spoken_register_ok(
     assert "heartbeat_loop" in recorded_tasks
     assert "packages_push_loop" in recorded_tasks
     assert "snaps_push_loop" in recorded_tasks
-    assert agent.job_manager is None
+    # The manager outlives the socket, detached from it (CORE-017 d5).
+    assert agent.job_manager is not None
+    assert agent.job_manager.link.epoch_of(ws) is None
 
 
 @pytest.mark.asyncio
@@ -244,7 +246,7 @@ async def test_the_sessions_job_manager_sends_json_on_the_sessions_socket(
     class SendsOnEnter(_RecordingTaskGroup):
         async def __aenter__(self) -> SendsOnEnter:
             assert agent.job_manager is not None
-            delivered.append(await agent.job_manager.send_now(frame))
+            delivered.append(await agent.job_manager.link.send_now(frame))
             return self
 
     ws = _ws_answering(
@@ -297,39 +299,198 @@ async def test_session_sends_register_before_it_waits_for_the_answer(
     assert "receive_loop" in recorded_tasks
 
 
-@pytest.mark.asyncio
-async def test_register_declares_no_in_flight_jobs_by_session_order(
-    agent: Agent,
-) -> None:
-    """The real register frame carries ``in_flight == []`` because the session's
-    JobManager does not exist yet when it is sent and is gone when the session
-    ends: the honest statement of "no job survives a socket" (CORE-011 d7).
-    The day jobs outlive a reconnect, this test is the one that moves."""
+def _frames_on(ws: MagicMock) -> list[dict[str, Any]]:
+    """Every frame the session wrote on ``ws``, in order, as parsed JSON."""
     import json
 
+    return [json.loads(call.args[0]) for call in ws.send.await_args_list]
+
+
+@pytest.mark.asyncio
+async def test_a_job_started_before_a_cut_is_in_flight_and_answers_on_the_next_socket(
+    agent: Agent,
+) -> None:
+    """The socket dies after ``starting``: the job runs on, the next register
+    names it in ``in_flight``, and its result goes out on the new socket, past
+    the fence that rejects the old one (CORE-017 d5)."""
     from stormpulse.agent.reconnect import _run_session
+    from stormpulse.commands.jobs import JobManager, JobOutcome
 
-    manager_at_send: list[object] = []
-    frames: list[dict[str, Any]] = []
+    release, began = asyncio.Event(), asyncio.Event()
 
-    async def send(raw: str) -> None:
-        manager_at_send.append(agent.job_manager)
-        frames.append(json.loads(raw))
+    async def handler(progress: Any) -> JobOutcome:
+        began.set()
+        await release.wait()
+        return JobOutcome(success=True, stdout="done")
 
+    old_ws = MagicMock(send=AsyncMock(), close=AsyncMock())
+    manager = JobManager(agent.config.agent.id)
+    await manager.connect(AsyncMock(), old_ws)
+    agent.job_manager = manager
+    manager.start("rq-1", "demo", "demo", handler)
+    await began.wait()
+    await manager.disconnect()
+
+    class FinishesInside(_RecordingTaskGroup):
+        async def __aenter__(self) -> FinishesInside:
+            release.set()
+            await asyncio.gather(*manager._jobs.values())
+            return self
+
+    new_ws = _ws_answering(
+        _register_ok({"protocol": SPEAKS[-1], "contract_digest": CONTRACT_DIGEST})
+    )
+    with (
+        patch("asyncio.TaskGroup", FinishesInside),
+        patch("stormpulse.agent.register.collect_system_inventory", return_value={}),
+    ):
+        await _run_session(agent, new_ws, "wss://cp/ws/")
+
+    frames = _frames_on(new_ws)
+    assert [f["type"] for f in frames] == ["register", "command.result"]
+    assert frames[0]["payload"]["in_flight"] == ["rq-1"]
+    assert frames[1]["payload"]["request_id"] == "rq-1"
+    assert frames[1]["payload"]["outcome"] == "confirmed"
+    assert agent.job_manager is manager
+    old_ws.send.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_the_sessions_manager_settles_an_unknown_with_the_agents_own_read(
+    agent: Agent, recorded_tasks: list[str]
+) -> None:
+    """The manager a session builds reads an unknown job's object through the
+    command's ``settle_by`` (CORE-017 d4, d6): ``command.settled`` carries it."""
+    from stormpulse.agent.reconnect import _run_session
+    from stormpulse.commands.jobs import JobOutcome
+    from stormpulse.config import CommandSpec, ParamDef
+    from stormpulse.protocol import FailureReason
+    from tests.helpers import FakeWire
+
+    async def read(progress: Any) -> JobOutcome:
+        return JobOutcome(success=True, extras={"present": True})
+
+    async def lost(progress: Any) -> JobOutcome:
+        await progress("running", 0, 1, "x", object="k-1", step="create")
+        return JobOutcome(success=False, failure_reason=FailureReason.OUTCOME_UNKNOWN)
+
+    name = ParamDef(placeholder="name", default=None, pattern="[a-z0-9-]+")
+    agent.registry["demo_read"] = CommandSpec(
+        group="demo",
+        command=["demo_read"],
+        timeout=5,
+        mode="job",
+        read_only=True,
+        handler=lambda p: read,
+        params={"name": name},
+    )
+    agent.registry["demo_create"] = CommandSpec(
+        group="demo",
+        command=["demo_create"],
+        timeout=5,
+        mode="job",
+        handler=lambda p: lost,
+        settle_by=("demo_read", "name", None),
+    )
     ws = _ws_answering(
         _register_ok({"protocol": SPEAKS[-1], "contract_digest": CONTRACT_DIGEST})
     )
-    ws.send = send
-    with (
-        patch("asyncio.TaskGroup", _RecordingTaskGroup),
-        patch("stormpulse.agent.register.collect_system_inventory", return_value={}),
-    ):
-        await _run_session(agent, ws, "wss://cp/ws/")
+    await _run_session(agent, ws, "wss://cp/ws/")
+    assert (manager := agent.job_manager) is not None
+    wire = FakeWire()
+    await manager.connect(wire.send, object())
+    manager.start("rq-1", "demo_create", "demo", lost)
+    await asyncio.gather(*manager._jobs.values())
+    (settled,) = [e.payload for e in wire.sent if e.type is MessageType.COMMAND_SETTLED]
+    assert (settled["object"], settled["state"]) == ("k-1", {"present": True})
 
-    assert [f["type"] for f in frames] == ["register"]
-    assert frames[0]["payload"]["in_flight"] == []
-    assert manager_at_send == [None]
-    assert agent.job_manager is None
+
+@pytest.mark.asyncio
+async def test_a_session_ending_leaves_a_started_job_running(
+    agent: Agent, recorded_tasks: list[str]
+) -> None:
+    """The socket's end is a disconnect, never a shutdown: the job runs on."""
+    from stormpulse.agent.reconnect import _run_session
+    from stormpulse.commands.jobs import JobManager, JobOutcome
+
+    release, began = asyncio.Event(), asyncio.Event()
+
+    async def handler(progress: Any) -> JobOutcome:
+        began.set()
+        await release.wait()
+        return JobOutcome(success=True)
+
+    agent.job_manager = manager = JobManager(agent.config.agent.id)
+    manager.start("rq-1", "demo", "demo", handler)
+    await began.wait()
+    ws = _ws_answering(
+        _register_ok({"protocol": SPEAKS[-1], "contract_digest": CONTRACT_DIGEST})
+    )
+    await _run_session(agent, ws, "wss://cp/ws/")
+    assert manager.is_running("rq-1") and not manager.closing
+    release.set()
+    await asyncio.gather(*manager._jobs.values())
+
+
+@pytest.mark.asyncio
+async def test_a_stop_between_sessions_still_cancels_the_running_job(
+    agent: Agent, shutdown: asyncio.Event
+) -> None:
+    """No socket when the stop lands: the job is cancelled all the same."""
+    from stormpulse.commands.jobs import JobManager, JobOutcome
+
+    began = asyncio.Event()
+
+    async def handler(progress: Any) -> JobOutcome:
+        began.set()
+        await asyncio.Event().wait()
+        return JobOutcome(success=True)
+
+    agent.job_manager = manager = JobManager(agent.config.agent.id)
+    manager.start("rq-1", "demo", "demo", handler)
+    await began.wait()
+
+    def refuse(*args: object, **kwargs: object) -> MagicMock:
+        shutdown.set()
+        raise OSError("Connection refused")
+
+    with patch("stormpulse.agent.reconnect.connect", side_effect=refuse):
+        await agent.run()
+    assert manager.active_count() == 0 and manager.closing
+
+
+@pytest.mark.asyncio
+async def test_an_unacked_answer_is_resent_on_the_next_session_until_acked(
+    agent: Agent, recorded_tasks: list[str]
+) -> None:
+    """A result sent on a socket that then died is resent once the next session
+    opens; a ``command.result.ack`` naming it ends the resending (d5)."""
+    from stormpulse.agent import acks
+    from stormpulse.agent.reconnect import _run_session
+    from stormpulse.commands.jobs import JobManager, JobOutcome
+
+    async def handler(progress: Any) -> JobOutcome:
+        return JobOutcome(success=True)
+
+    manager = JobManager(agent.config.agent.id, AsyncMock(), socket=object())
+    agent.job_manager = manager
+    manager.start("rq-1", "demo", "demo", handler)
+    await asyncio.gather(*manager._jobs.values())
+    await manager.disconnect()
+
+    def session() -> MagicMock:
+        return _ws_answering(
+            _register_ok({"protocol": SPEAKS[-1], "contract_digest": CONTRACT_DIGEST})
+        )
+
+    await _run_session(agent, first := session(), "wss://cp/ws/")
+    resent = [f for f in _frames_on(first) if f["type"] == "command.result"]
+    assert [f["payload"]["request_id"] for f in resent] == ["rq-1"]
+
+    ack = envelope(MessageType.COMMAND_RESULT_ACK, {"request_id": "rq-1"})
+    await acks.handle_command_result_ack(agent, first, ack)
+    await _run_session(agent, second := session(), "wss://cp/ws/")
+    assert not [f for f in _frames_on(second) if f["type"] == "command.result"]
 
 
 @pytest.mark.asyncio

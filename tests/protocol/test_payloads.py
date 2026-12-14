@@ -107,7 +107,12 @@ def test_command_cancelled_is_outbound_and_names_the_job_and_the_reason() -> Non
         "command": "garage_bucket_clear",
         "reason": "shutdown",
     }
-    assert {r.value for r in CancelReason} == {"shutdown", "operator"}
+    assert {r.value for r in CancelReason} == {
+        "shutdown",
+        "operator",
+        "expired_in_queue",
+        "not_started",
+    }
 
 
 # -- each payload from its dict ----------------------------------------------

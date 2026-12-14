@@ -35,8 +35,7 @@ inventory, the hatch seal, the kernel `boot_id` and the process start
 (`agent_started_at`, ISO-8601 UTC) so a reconnect is told from a reboot and
 from a restart, `components` (the agent itself plus whatever each live
 integration contributes, `{name, version, digest}`), and `in_flight`, the
-request ids of long-running jobs still running, which is `[]` today since no
-job outlives a socket. Each integration entry is an `IntegrationReport`
+request ids of started jobs still running from an earlier socket. Each integration entry is an `IntegrationReport`
 (declared in `wire-contract.json`): its status and state, its
 `command_specs_digest` (over the SDK specs, the bytes a grant pins) and
 `commands_fenced`, null or the sentence saying why its commands were refused.
@@ -98,11 +97,41 @@ declared per command in the contract, never merged into the top level, and a
 failure carries `error` (`{code, http_status, upstream_code, message}`) beside
 `failure_reason`, which is a closed enum: a reason the set does not know is
 refused at construction, and a consumer branches on a name, never a stderr
-substring. A job still running when the agent is asked to stop gets a terminal
-`command.cancelled` (`request_id`, `command`, `reason`) before the socket
-closes, so no request id ends in silence. A `command.sequence` is `steps`,
-each `{command, params}`, and every step's result echoes the `sequence_id` and
-its `step_index`, the three refusals included.
+substring. A `command.sequence` is `steps`, each `{command, params}`, and
+every step's result echoes the `sequence_id` and its `step_index`, the three
+refusals included.
+
+Every job ends in a known outcome (ADR CORE-017): a result's `outcome` is
+`confirmed`, `failed` or `unknown`. A job whose handler never ran gets
+`command.cancelled` (`request_id`, `command`, `reason`) instead:
+`expired_in_queue` when a Garage job still waits for a slot 20 s after its
+signed `ts`, `not_started` when a disconnect drops it before it took one,
+`shutdown` when the agent stops first. The agent opens every attempt with a
+`command.progress` stage `starting`; a missing one proves nothing, since a
+frame can die with its socket. A Garage write (bucket clear and upload
+cleanup excepted, both unmeasured on a large bucket) still running past its declared timeout is answered at once with `success=false`,
+`failure_reason` `outcome_unknown`, `outcome` `unknown`, and the `object` and
+`step` it reached; once its last admin call returns, `command.settled`
+(`request_id`, `command`, `object`, `state`) follows, `state` being what
+Garage holds (a write's bucket or key read by the id in its params, a create's
+key by the name it asked for); null means the agent did not read it, so settle
+with a read. `state` is one read, never proof the write finished: a state that
+shows the change confirms it, one that does not stays `unknown`, since a call
+the agent gave up on can still land. A started Garage job stopped by a shutdown
+is `unknown` too; any other group's is `command.cancelled` `shutdown`.
+`garage_object_state` reads one bucket or key, by id or key name, and settles
+any `unknown`; a name that matches several keys returns them all as ambiguous
+candidates.
+
+A disconnect does not stop a started job. Every terminal answer is held in
+memory, at most 50 for at most 5 minutes each, and resent on each new session
+until a `command.result.ack {"request_id": ...}` names it. Ack only once the
+answer's effect is stored, and ack a duplicate without applying it twice. Read
+an object only while `register.in_flight` does not list its request; absence
+permits the read but does not prove the job never ran. Whatever the list cannot
+deliver (a restart, an overflow, an expiry, a lost `command.settled`) is
+settled by that read, never resent. A held answer can carry a new key's
+secret: it is never written to disk or a log.
 
 Garage S3 access logs name the operation in `s3_op`, keep their existing
 `bucket` and `object_key`, and never ship raw URLs or query strings. Garage

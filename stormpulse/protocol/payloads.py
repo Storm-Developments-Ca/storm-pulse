@@ -13,7 +13,7 @@ from enum import StrEnum
 from typing import Any
 
 from stormpulse.protocol.codec import WirePayload
-from stormpulse.protocol.reasons import CancelReason, FailureReason
+from stormpulse.protocol.reasons import CancelReason, Ending, FailureReason
 
 
 class MessageType(StrEnum):
@@ -25,6 +25,7 @@ class MessageType(StrEnum):
     COMMAND_RESULT = "command.result"
     COMMAND_PROGRESS = "command.progress"
     COMMAND_CANCELLED = "command.cancelled"
+    COMMAND_SETTLED = "command.settled"
     REGISTER = "register"
     LOG_BATCH = "log.batch"
     EVENTS_BATCH = "events.batch"
@@ -152,12 +153,25 @@ class CommandSequencePayload(WirePayload):
 @dataclass(frozen=True, slots=True)
 class CommandCancelledPayload(WirePayload):
     """Payload for command.cancelled (agent -> dashboard): the terminal word for
-    a job that will send no ``command.result``, one per in-flight job on a
-    graceful stop while the socket is still open (CORE-011 d9)."""
+    a job whose handler never ran, so no ``command.result`` follows (CORE-011
+    d9). Held and resent until acked, like a result (CORE-017 d5)."""
 
     request_id: str
     command: str
     reason: CancelReason
+
+
+@dataclass(frozen=True, slots=True)
+class CommandSettledPayload(WirePayload):
+    """Payload for command.settled (agent -> dashboard): after an ``unknown``
+    result, what Garage holds for ``object`` once the job's last call returned
+    (CORE-017 d4). One read, never proof the write finished: a state lacking the
+    change stays unknown. ``state`` null: the agent could not read it."""
+
+    request_id: str
+    command: str
+    object: str | None
+    state: dict[str, Any] | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,6 +216,11 @@ class CommandResultPayload(WirePayload):
     # again when its window closed (CORE-012). Always sent.
     attempts: int = 1
     retries_exhausted: bool = False
+    # A job's ending (CORE-017 d1), null outside a job. ``object`` and ``step``
+    # name what an ``unknown`` may have changed and where it got to.
+    outcome: Ending | None = None
+    object: str | None = None
+    step: str | None = None
 
     def __post_init__(self) -> None:
         # The one rule for producers, ``from_dict`` and tests alike: a member's
@@ -275,12 +294,10 @@ class TransferStats:
 
 @dataclass(frozen=True, slots=True)
 class CommandProgressPayload(WirePayload):
-    """Payload for command.progress (agent -> dashboard).
-
-    Sent between command.request and the terminal command.result; each attempt
-    opens with stage="starting" (CORE-012). The transfer fields are optional and
-    flat on the wire (``TransferStats`` agent-side), absent on non-transfers.
-    """
+    """Payload for command.progress (agent -> dashboard), between command.request
+    and the terminal command.result. The manager opens each attempt with stage
+    ``starting`` (CORE-017 d3); a missing one proves nothing. Transfer fields
+    are optional and flat on the wire (``TransferStats``), absent elsewhere."""
 
     request_id: str
     command: str
@@ -340,7 +357,8 @@ class RegisterPayload(WirePayload):
     boot_id: str
     agent_started_at: str
     components: list[Component]
-    # Request ids of long-running jobs still running at register; ids only.
+    # Started jobs still running at register, ids only (CORE-017 d5). Absence
+    # permits a read; it does not prove a job never ran (d6).
     in_flight: list[str]
 
 
@@ -464,6 +482,14 @@ class MetricsAckPayload(WirePayload):
 
 
 @dataclass(frozen=True, slots=True)
+class CommandResultAckPayload(WirePayload):
+    """Payload for command.result.ack: the request whose terminal answer the
+    control plane stored; the agent stops resending it (CORE-017 d5)."""
+
+    request_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class AckPayload(WirePayload):
     """Payload for empty acknowledgements that have no delivery bookkeeping."""
 
@@ -505,6 +531,7 @@ MESSAGES: Mapping[MessageType, MessageSpec] = {
     MessageType.COMMAND_RESULT: MessageSpec(_OUT, CommandResultPayload),
     MessageType.COMMAND_PROGRESS: MessageSpec(_OUT, CommandProgressPayload),
     MessageType.COMMAND_CANCELLED: MessageSpec(_OUT, CommandCancelledPayload),
+    MessageType.COMMAND_SETTLED: MessageSpec(_OUT, CommandSettledPayload),
     MessageType.REGISTER: MessageSpec(_OUT, RegisterPayload),
     MessageType.LOG_BATCH: MessageSpec(_OUT, LogBatchPayload),
     MessageType.EVENTS_BATCH: MessageSpec(_OUT, EventsBatchPayload),
@@ -519,7 +546,7 @@ MESSAGES: Mapping[MessageType, MessageSpec] = {
     MessageType.REGISTER_OK: MessageSpec(_IN, RegisterOkPayload),
     MessageType.HEARTBEAT_ACK: MessageSpec(_IN, AckPayload),
     MessageType.METRICS_ACK: MessageSpec(_IN, MetricsAckPayload),
-    MessageType.COMMAND_RESULT_ACK: MessageSpec(_IN, AckPayload),
+    MessageType.COMMAND_RESULT_ACK: MessageSpec(_IN, CommandResultAckPayload),
     MessageType.SIGNOFF_STATE_ACK: MessageSpec(_IN, AckPayload),
     MessageType.ERROR: MessageSpec(Direction.BOTH, ErrorPayload),
 }

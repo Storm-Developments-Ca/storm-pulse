@@ -16,7 +16,12 @@ from typing import Any
 from stormpulse.commands.jobs import JobHandler, JobOutcome, ProgressCallback
 from stormpulse.garage import admin_api
 from stormpulse.garage.config import GarageConfig
-from stormpulse.garage.jobs import RollbackStatus
+from stormpulse.garage.jobs import (
+    RollbackStatus,
+    create_key_miss,
+    final_reason,
+    key_left_by_name,
+)
 from stormpulse.garage.tiers import TIER_PERMS
 from stormpulse.protocol import FailureReason
 
@@ -151,7 +156,14 @@ async def run_provision_additional_key(
     new_secret: str | None = None
 
     # ---- Step 1: CreateKey ----
-    await progress("starting", 0, _TOTAL_STEPS, "Creating new key")
+    await progress(
+        "starting",
+        0,
+        _TOTAL_STEPS,
+        "Creating new key",
+        object=new_key_name,
+        step="new_key_create",
+    )
     info, err = await asyncio.to_thread(
         admin_api.create_key,
         admin_url=admin_url,
@@ -159,14 +171,15 @@ async def run_provision_additional_key(
         name=new_key_name,
     )
     if info is None:
+        miss = create_key_miss(err, new_key_name, FailureReason.NEW_KEY_CREATE_FAILED)
         return _failure(
-            failure_reason=FailureReason.NEW_KEY_CREATE_FAILED,
+            failure_reason=miss.reason,
             step_failed="new_key_create",
             state=state,
             stderr=err,
             started_at=started_at,
-            rollback_status=RollbackStatus.NOT_REQUIRED,
-            extras_extra={},
+            rollback_status=miss.rollback_status,
+            extras_extra=miss.extras(),
         )
     new_key_id = info.get("accessKeyId") or ""
     new_secret = info.get("secretAccessKey") or ""
@@ -180,11 +193,7 @@ async def run_provision_additional_key(
             stderr="CreateKey response missing accessKeyId",
             started_at=started_at,
             rollback_status=RollbackStatus.PARTIAL,
-            extras_extra={
-                "manual_cleanup_required": [
-                    {"type": "key_unknown_id", "name": new_key_name},
-                ],
-            },
+            extras_extra={"manual_cleanup_required": key_left_by_name(new_key_name)},
         )
     state.new_key_id = new_key_id
     state.step_completed = "new_key_create"
@@ -353,17 +362,12 @@ def _failure(
         "duration_seconds": _elapsed(started_at),
     }
     extras.update(extras_extra)
-    final_reason = (
-        FailureReason.ROLLBACK_FAILED
-        if rollback_status == RollbackStatus.PARTIAL
-        else failure_reason
-    )
     return JobOutcome(
         success=False,
         exit_code=-1,
         stdout="",
         stderr=stderr,
-        failure_reason=final_reason,
+        failure_reason=final_reason(failure_reason, rollback_status),
         extras=extras,
     )
 

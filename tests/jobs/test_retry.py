@@ -57,10 +57,13 @@ async def test_two_asks_then_a_success_is_one_result_after_three_attempts(
     assert calls == 3
     assert result.payload["success"] is True
     assert result.payload["attempts"] == 3
-    assert [p.payload["stage"] for p in progress].count("starting") == 3
-    parks = [p for p in progress if p.payload["stage"] != "starting"]
+    # The manager opens each attempt; the handler's own "starting" goes out as running.
+    stages = [(p.payload["stage"], p.payload["message"]) for p in progress]
+    assert [s for s, _ in stages].count("starting") == 3
+    assert stages.count(("running", "checking the local dependency")) == 3
+    parks = [m for _, m in stages if "will run again" in m]
     assert len(parks) == 2
-    assert all("dependency still loading" in p.payload["message"] for p in parks)
+    assert all("dependency still loading" in m for m in parks)
 
 
 @pytest.mark.asyncio
@@ -228,20 +231,21 @@ async def test_a_later_attempt_that_raises_is_terminal(wire: FakeWire) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_stop_while_parked_cancels_without_a_result(wire: FakeWire) -> None:
+async def test_a_stop_while_parked_is_unknown_never_cancelled(wire: FakeWire) -> None:
+    """A parked job already ran an attempt, so a stop cannot say it never ran:
+    one ``unknown`` result, no ``command.cancelled`` (CORE-017 d5)."""
     mgr = JobManager("agent-1", wire.send)
 
     async def handler(progress: ProgressCallback) -> JobOutcome:
         return asks(after=30)
 
-    mgr.start("req-1", "wait_for_dep", "demo", handler, retry_window_s=60)
+    mgr.start("req-1", "wait_for_dep", "garage", handler, retry_window_s=60)
     await asyncio.sleep(0.05)
     assert mgr.is_running("req-1")
     await mgr.shutdown_all(CancelReason.SHUTDOWN)
 
-    assert results(wire) == []
-    cancelled = [e for e in wire.sent if e.type is MessageType.COMMAND_CANCELLED]
-    assert [e.payload["request_id"] for e in cancelled] == ["req-1"]
+    assert [r.payload["outcome"] for r in results(wire)] == ["unknown"]
+    assert not [e for e in wire.sent if e.type is MessageType.COMMAND_CANCELLED]
     assert mgr.load()["running"] == 0
 
 
@@ -263,7 +267,7 @@ async def test_each_park_line_names_its_own_attempt(wire: FakeWire) -> None:
     parks = [
         e.payload["message"]
         for e in wire.sent
-        if e.type is MessageType.COMMAND_PROGRESS
+        if e.type is MessageType.COMMAND_PROGRESS and e.payload["stage"] != "starting"
     ]
     assert len(parks) == 2
     assert re.search(r"\b1\b", parks[0]) and not re.search(r"\b2\b", parks[0])
@@ -298,16 +302,18 @@ async def test_a_park_line_says_how_long_and_why(
     parks = [
         e.payload["message"]
         for e in wire.sent
-        if e.type is MessageType.COMMAND_PROGRESS
+        if e.type is MessageType.COMMAND_PROGRESS and e.payload["stage"] != "starting"
     ]
     assert len(parks) == 1
     assert "7s" in parks[0] and "volume still mounting" in parks[0]
 
 
 @pytest.mark.asyncio
-async def test_a_handler_that_outlives_a_stop_sends_no_result(wire: FakeWire) -> None:
+async def test_a_handler_that_outlives_a_stop_sends_only_the_unknown(
+    wire: FakeWire,
+) -> None:
     """A handler that swallows the stop and returns anyway is not a result: the
-    cancel already went out, and an ask must not park a closing manager."""
+    stop's ``unknown`` already went out, and an ask must not park a closing manager."""
     mgr = JobManager("agent-1", wire.send)
     entered = asyncio.Event()
 
@@ -319,10 +325,11 @@ async def test_a_handler_that_outlives_a_stop_sends_no_result(wire: FakeWire) ->
             pass
         return asks(after=30)
 
-    mgr.start("req-1", "wait_for_dep", "demo", handler, retry_window_s=60)
+    mgr.start("req-1", "wait_for_dep", "garage", handler, retry_window_s=60)
     await entered.wait()
     await asyncio.wait_for(mgr.shutdown_all(CancelReason.SHUTDOWN), timeout=2)
 
-    assert results(wire) == []
-    cancelled = [e for e in wire.sent if e.type is MessageType.COMMAND_CANCELLED]
-    assert [e.payload["request_id"] for e in cancelled] == ["req-1"]
+    assert [(r.payload["request_id"], r.payload["outcome"]) for r in results(wire)] == [
+        ("req-1", "unknown")
+    ]
+    assert not [e for e in wire.sent if e.type is MessageType.COMMAND_CANCELLED]

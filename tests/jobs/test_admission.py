@@ -396,7 +396,7 @@ async def test_quota_counters_stay_correct_when_queued_jobs_are_cancelled(
     load = mgr.load()
     assert load["quota_running"] == 0
     assert load["quota_pending"] == 0
-    assert mgr._job_command == {}  # command map fully reaped
+    assert mgr._accepted == {}  # job map fully reaped
 
 
 @pytest.mark.asyncio
@@ -430,7 +430,7 @@ class TestParamContext:
     the wire."""
 
     def test_small_params_ride_reserved_and_big_skipped(self) -> None:
-        from stormpulse.commands.jobs import _param_context
+        from stormpulse.commands.answers import _param_context
 
         out = _param_context(
             {
@@ -444,6 +444,6 @@ class TestParamContext:
         assert out == {"max_size": "5000000000"}
 
     def test_none_params_is_empty(self) -> None:
-        from stormpulse.commands.jobs import _param_context
+        from stormpulse.commands.answers import _param_context
 
         assert _param_context(None) == {}

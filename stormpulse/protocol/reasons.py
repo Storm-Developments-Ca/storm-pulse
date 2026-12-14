@@ -7,11 +7,27 @@ from enum import StrEnum
 
 
 class CancelReason(StrEnum):
-    """Why a job was cancelled before its result: the agent stopping, or an
-    operator's cancel (declared, not sent yet)."""
+    """Why a job was cancelled before its result: the agent stopping, an
+    operator's cancel (declared, not sent yet), a job still queued past its
+    limit (CORE-017 d2) or one a disconnect dropped before its permit (d5);
+    neither of the last two ran."""
 
     SHUTDOWN = "shutdown"
     OPERATOR = "operator"
+    EXPIRED_IN_QUEUE = "expired_in_queue"
+    NOT_STARTED = "not_started"
+
+
+class Ending(StrEnum):
+    """How a job ended, the manager's word (CORE-017 d1). Never ran: ``expired``,
+    ``not_started``. Ran: ``confirmed`` or ``failed`` (its own result), or
+    ``unknown`` (it may have changed Garage). A result's ``outcome``."""
+
+    EXPIRED = "expired"
+    NOT_STARTED = "not_started"
+    CONFIRMED = "confirmed"
+    FAILED = "failed"
+    UNKNOWN = "unknown"
 
 
 class FailureReason(StrEnum):
@@ -34,6 +50,8 @@ class FailureReason(StrEnum):
     INTEGRATION_FAILED = (
         "integration_failed"  # an adapter's own word, kept in error.code
     )
+    # It may have changed Garage; ``command.settled`` follows (CORE-017 d4).
+    OUTCOME_UNKNOWN = "outcome_unknown"
     # Garage jobs.
     ADMIN_API_UNCONFIGURED = "admin_api_unconfigured"
     NOT_CONFIGURED = "not_configured"

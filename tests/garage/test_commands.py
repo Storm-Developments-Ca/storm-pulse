@@ -64,6 +64,7 @@ class TestBuildGarageCommands:
             "garage_snapshot_and_reap_account_key",
             "garage_get_key_buckets",
             "garage_get_bucket_owners",
+            "garage_object_state",
             "garage_rotate_customer_key",
             "garage_walk_bucket_stats",
         }
